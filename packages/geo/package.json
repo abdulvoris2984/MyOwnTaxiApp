@@ -1,0 +1,14 @@
+{
+  "name": "@taxi/geo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Чистые гео-функции: тайлы, расстояния, позже — полилинии, H3, фильтр Калмана",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  }
+}

@@ -1,0 +1,17 @@
+# Общие настройки для редакторов кода (VS Code — с расширением EditorConfig)
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+# В Markdown два пробела в конце строки означают перенос — не удаляем
+trim_trailing_whitespace = false
+
+[*.{cmd,bat}]
+end_of_line = crlf

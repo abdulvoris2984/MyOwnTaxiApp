@@ -1,0 +1,43 @@
+# --- Зависимости ---
+node_modules/
+
+# --- Результаты сборки и тестов ---
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# --- Переменные окружения: настоящие .env не сохраняем, шаблон сохраняем ---
+.env
+.env.*
+!.env.example
+
+# --- Большие гео-данные и локальные данные сервисов (карты, граф OSRM, индекс Photon) ---
+infra/data/
+*.osm.pbf
+*.pmtiles
+*.osrm*
+# скачанные шрифты и иконки карты (пересобираются: npm run tiles:build)
+infra/tiles/fonts/
+infra/tiles/sprites/
+infra/tiles/.assets-tmp/
+
+# --- Секреты (ключи JWT и т. п.); зашифрованные файлы *.enc.yaml из Фазы 15 сохранять можно ---
+infra/secrets/*
+!infra/secrets/*.enc.yaml
+
+# --- Загруженные пользователями файлы (документы водителей, Фаза 4) ---
+uploads/
+
+# --- Логи ---
+*.log
+npm-debug.log*
+
+# --- Редакторы и операционная система ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

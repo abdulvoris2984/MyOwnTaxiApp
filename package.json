@@ -1,0 +1,45 @@
+{
+  "name": "yandexclone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Учебный агрегатор такси (клон Uber / Яндекс Go) — монорепозиторий",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @taxi/api\" \"npm run dev -w @taxi/web\"",
+    "dev:api": "npm run dev -w @taxi/api",
+    "dev:web": "npm run dev -w @taxi/web",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "npm run test --workspaces --if-present",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "infra:up": "docker compose -f infra/docker-compose.yml --env-file .env up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml --env-file .env down",
+    "infra:ps": "docker compose -f infra/docker-compose.yml --env-file .env ps",
+    "infra:logs": "docker compose -f infra/docker-compose.yml --env-file .env logs -f --tail=100",
+    "db:new": "dbmate new",
+    "db:migrate": "dbmate --wait --no-dump-schema up",
+    "db:rollback": "dbmate --no-dump-schema rollback",
+    "db:status": "dbmate status",
+    "db:seed": "node --env-file=.env scripts/db-seed.mjs",
+    "db:reset": "dbmate --wait drop && dbmate --no-dump-schema up && npm run db:seed",
+    "tiles:build": "node --env-file=.env scripts/build-tiles.mjs",
+    "tiles:styles": "node --env-file=.env scripts/build-styles.mjs"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@protomaps/basemaps": "^5.7.2",
+    "@types/node": "^26.6.11",
+    "concurrently": "^10.0.7",
+    "dbmate": "^2.38.2",
+    "postgres": "^4.1.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

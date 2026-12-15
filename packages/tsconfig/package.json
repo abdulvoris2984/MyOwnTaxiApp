@@ -1,0 +1,11 @@
+{
+  "name": "@taxi/tsconfig",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Общие настройки TypeScript для всех частей проекта",
+  "files": [
+    "base.json",
+    "node.json",
+    "react.json"
+  ]
+}

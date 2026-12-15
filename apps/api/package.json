@@ -1,0 +1,28 @@
+{
+  "name": "@taxi/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API-сервер: модульный монолит на Fastify",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=../../.env src/server.ts",
+    "start": "tsx --env-file=../../.env src/server.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/swagger": "^9.9.5",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@taxi/contracts": "^0.0.0",
+    "fastify": "^5.12.8",
+    "fastify-type-provider-zod": "^7.0.0",
+    "ioredis": "^6.1.0",
+    "pino": "^10.4.0",
+    "pino-pretty": "^13.2.0",
+    "postgres": "^4.1.1",
+    "uuid": "^14.0.3",
+    "zod": "^4.6.7"
+  }
+}

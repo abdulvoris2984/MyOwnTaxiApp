@@ -1,0 +1,239 @@
+/* --- экраны с картой --- */
+.screen--full {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.screen__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.map-root,
+.map-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* --- пин в центре видимой части карты --- */
+.center-pin {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  z-index: 3;
+  transition: bottom 0.2s ease;
+}
+
+.center-pin__head {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  border: 4px solid var(--color-text);
+  box-shadow: var(--shadow-md);
+  transition: transform 0.15s ease;
+}
+
+.center-pin__head--lifted {
+  transform: translateY(-12px);
+}
+
+.center-pin__stick {
+  width: 3px;
+  height: 14px;
+  background: var(--color-text);
+  border-radius: 2px;
+}
+
+.center-pin__shadow {
+  width: 10px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.35);
+  transition:
+    transform 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.center-pin__shadow--lifted {
+  transform: scale(1.8);
+  opacity: 0.5;
+}
+
+.center-pin__label {
+  position: absolute;
+  top: -34px;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-sm);
+}
+
+/* --- нижняя панель --- */
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: 0 -6px 24px rgb(0 0 0 / 0.18);
+}
+
+.sheet--animated {
+  transition: height 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sheet__handle {
+  flex: none;
+  height: 28px;
+  border: none;
+  background: transparent;
+  touch-action: none;
+  cursor: grab;
+  position: relative;
+}
+
+.sheet__handle::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 44px;
+  height: 5px;
+  margin-left: -22px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.sheet__content {
+  flex: 1;
+  overflow: auto;
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.input {
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.zone-chip {
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.zone-chip--ok {
+  background: color-mix(in srgb, var(--color-success) 18%, transparent);
+  color: var(--color-success);
+}
+
+.zone-chip--bad {
+  background: color-mix(in srgb, var(--color-danger) 18%, transparent);
+  color: var(--color-danger);
+}
+
+/* --- кнопки и панели поверх карты --- */
+.map-controls {
+  position: absolute;
+  top: 120px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.map-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.map-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.map-btn--active {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.map-banner {
+  position: absolute;
+  bottom: calc(var(--sheet-h, 0px) + 64px);
+  left: 10px;
+  right: 10px;
+  z-index: 3;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  border-left: 4px solid var(--color-warning);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+}
+
+.debug-overlay {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.72);
+  color: #f1f1f3;
+  font-size: var(--text-xs);
+  max-width: calc(100% - 70px);
+}
+
+.layer-panel {
+  position: absolute;
+  right: 10px;
+  bottom: 40px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  max-width: 280px;
+}
+
+/* Атрибуция и шкала масштаба всегда над нижней панелью: атрибуция OSM обязательна по лицензии ODbL */
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  bottom: var(--sheet-h, 0px);
+  transition: bottom 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 11px;
+}

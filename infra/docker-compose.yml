@@ -1,0 +1,100 @@
+# Локальная инфраструктура проекта (Фаза 0).
+# Запуск из корня проекта: npm run infra:up
+# Логин и пароль базы берутся из файла .env в корне (флаг --env-file в npm-скриптах).
+
+name: yandexclone
+
+services:
+  # PostgreSQL 17 со встроенным PostGIS 3.5 — главная база, источник истины
+  postgres:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      - postgres
+      # статистика запросов — главный инструмент поиска медленного SQL
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      # писать в лог запросы дольше 200 мс
+      - -c
+      - log_min_duration_statement=200
+      - -c
+      - timezone=UTC
+    ports:
+      # 127.0.0.1 — база доступна только с этого компьютера, а не всей сети (например, в кафе)
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ — чтобы переменную подставил shell внутри контейнера, а не docker compose
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  # Redis — быстрая «оперативка»: позиции машин, блокировки, кэш, счётчики
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      # журнал команд на диск раз в секунду: при падении теряем не больше ~1 с
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 256mb
+      # при нехватке памяти отказывать в записи, а не молча удалять ключи (блокировки!)
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # RedisInsight — веб-интерфейс для просмотра ключей Redis: http://localhost:5540
+  redisinsight:
+    image: redis/redisinsight:3.10.2
+    ports:
+      - "127.0.0.1:5540:5540"
+    volumes:
+      - redisinsight:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Свой сервер карты (Фаза 1): PMTiles, шрифты, иконки и стили — http://localhost:8081
+  # Данные собирает npm run tiles:build, стили — npm run tiles:styles
+  tiles:
+    image: nginx:1.28-alpine
+    ports:
+      - "127.0.0.1:8081:80"
+    volumes:
+      # bind mount: папка с компьютера видна внутри контейнера (только чтение)
+      - ./tiles:/usr/share/nginx/html:ro
+      - ./tiles/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/styles/taxi-light.json"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+# Именованные тома: данные переживают пересоздание контейнеров
+volumes:
+  pgdata:
+  redisdata:
+  redisinsight:

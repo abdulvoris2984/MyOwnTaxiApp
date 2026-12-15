@@ -1,0 +1,23 @@
+# Все текстовые файлы хранятся и раскладываются с переводом строк LF (как в Linux).
+# Это защищает shell-скрипты, которые выполняются внутри Docker-контейнеров.
+* text=auto eol=lf
+
+# Скрипты командной строки Windows требуют CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Бинарные файлы git не должен трогать
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.pbf binary
+*.pmtiles binary
+*.zip binary
+*.gz binary

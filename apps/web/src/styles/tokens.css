@@ -1,0 +1,71 @@
+/*
+ * Дизайн-токены — единственный источник цветов, отступов, радиусов и шрифтов.
+ * Компоненты НЕ пишут цвета напрямую, только var(--…): так тема меняется одним атрибутом.
+ */
+:root {
+  /* типографика */
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+
+  /* шкала отступов 4/8/12/16/24/32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* радиусы и тени */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.08);
+  --shadow-md: 0 6px 20px rgb(0 0 0 / 0.1);
+
+  /* светлая тема (по умолчанию) */
+  --color-bg: #f4f4f1;
+  --color-surface: #ffffff;
+  --color-surface-2: #ecece7;
+  --color-border: #deded8;
+  --color-text: #17171a;
+  --color-text-muted: #6b6b73;
+  --color-accent: #ffcc00; /* фирменный «такси-жёлтый» */
+  --color-accent-text: #17171a;
+  --color-success: #1f9d55;
+  --color-warning: #d98b00;
+  --color-danger: #d93a3a;
+  --color-focus: #3b82f6;
+
+  /* цвета ролей — чтобы не путать окна браузера */
+  --role-passenger: #2f7cf6;
+  --role-driver: #e08a00;
+  --role-sim: #7c4ddb;
+  --role-dev: #4b5563;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #101013;
+  --color-surface: #1a1a1f;
+  --color-surface-2: #24242b;
+  --color-border: #2e2e36;
+  --color-text: #f1f1f3;
+  --color-text-muted: #9a9aa5;
+  --color-accent: #ffd633;
+  --color-accent-text: #101013;
+  --color-success: #3ccf7f;
+  --color-warning: #ffb02e;
+  --color-danger: #ff5c5c;
+  --color-focus: #60a5fa;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 6px 20px rgb(0 0 0 / 0.5);
+
+  color-scheme: dark;
+}
