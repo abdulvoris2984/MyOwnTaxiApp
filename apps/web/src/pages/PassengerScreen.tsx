@@ -1,38 +1,274 @@
-import { useServiceAreas } from "../api/hooks";
+import type { SavedPlace } from "@taxi/contracts";
+import { distanceMeters } from "@taxi/geo";
+import { useEffect, useRef } from "react";
+import { useReverseGeocode, useSavedPlaces, useServiceAreas } from "../api/hooks";
+import { AddressSearchModal } from "../components/AddressSearchModal";
+import { DevUserSelect } from "../components/DevUserSelect";
+import { PinPickerOverlay } from "../components/PinPickerSheet";
 import { RoleLayout } from "../components/RoleLayout";
+import { SavedPlacesModal } from "../components/SavedPlacesModal";
 import { BottomSheet } from "../map/BottomSheet";
-import { CenterPin } from "../map/CenterPin";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
 import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
+import { TripPointsLayer } from "../map/layers/TripPointsLayer";
 import { MapControls } from "../map/MapControls";
 import { GeoBanner, GeolocationWatcher, MapScreen } from "../map/MapScreen";
 import { findZone } from "../map/zone";
 import { useAppStore } from "../stores/app";
 import { useMapStore } from "../stores/map";
+import { type DraftPoint, useTripDraftStore } from "../stores/trip-draft";
+
+const POOR_GPS_ACCURACY_M = 100;
+const MIN_TRIP_DISTANCE_M = 100;
+
+/**
+ * Автозаполнение «Откуда» по текущей геопозиции:
+ * если точность GPS хуже 100 м (например, вышка/IP на десктопе ±500 м), НЕ подставляем уверенный дом —
+ * просим уточнить место подачи пином на карте (§2.1-F).
+ */
+function GpsPickupAutofill() {
+  const myLocation = useMapStore((s) => s.myLocation);
+  const pickup = useTripDraftStore((s) => s.pickup);
+  const setPickup = useTripDraftStore((s) => s.setPickup);
+  const autoFilledKeyRef = useRef<string | null>(null);
+
+  const goodLocation =
+    myLocation && myLocation.accuracyM <= POOR_GPS_ACCURACY_M ? { lat: myLocation.lat, lon: myLocation.lon } : null;
+
+  const reverse = useReverseGeocode(goodLocation, {
+    enabled: Boolean(goodLocation) && (!pickup || pickup.source === "gps"),
+  });
+
+  useEffect(() => {
+    if (!goodLocation || !reverse.data) return;
+    if (pickup && pickup.source !== "gps") return;
+
+    const key = `${goodLocation.lat.toFixed(5)},${goodLocation.lon.toFixed(5)}`;
+    if (autoFilledKeyRef.current === key) return;
+    autoFilledKeyRef.current = key;
+
+    const item = reverse.data.item;
+    if (!item?.inServiceArea) return;
+
+    setPickup({
+      source: "gps",
+      title: item.precision === "house" ? item.title : `${item.title} (уточните подъезд)`,
+      subtitle: item.subtitle,
+      precision: item.precision,
+      location: item.location,
+      userPoint: goodLocation,
+      providerRef: item.providerRef,
+      inServiceArea: item.inServiceArea,
+    });
+  }, [goodLocation, reverse.data, pickup, setPickup]);
+
+  return null;
+}
 
 function LocationStatus() {
   const loc = useMapStore((s) => s.myLocation);
-  if (!loc) return <div className="muted">Определяю, где ты… (или Alt+клик по карте)</div>;
+  const center = useMapStore((s) => s.center);
+  const setManualLocation = useMapStore((s) => s.setManualLocation);
+  const setPickup = useTripDraftStore((s) => s.setPickup);
+  const openPin = useTripDraftStore((s) => s.openPin);
+
+  const poorAccuracy = Boolean(loc && loc.accuracyM > POOR_GPS_ACCURACY_M);
+
+  function simulatePoorGps() {
+    const pt = center ?? { lat: 41.3111, lon: 69.2797 };
+    setManualLocation(pt.lat, pt.lon, 500);
+    setPickup(null);
+  }
+
   return (
-    <div className="muted">
-      {loc.source === "manual" ? "Позиция задана вручную" : `GPS · точность ±${Math.round(loc.accuracyM)} м`}
+    <div className="list" style={{ gap: 6 }}>
+      {poorAccuracy && loc && (
+        <div className="alert alert--warn">
+          <div>
+            <strong>Низкая точность геопозиции (±{Math.round(loc.accuracyM)} м)</strong> — уточните место подачи.
+          </div>
+          <button type="button" className="btn" style={{ marginTop: 6 }} onClick={() => openPin("pickup")}>
+            📍 Уточнить место подачи на карте
+          </button>
+        </div>
+      )}
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <span className="muted">
+          {!loc
+            ? "Геопозиция не задана (Alt+клик по карте)"
+            : `${loc.source === "manual" ? "Dev-позиция" : "GPS"} · ±${Math.round(loc.accuracyM)} м`}
+        </span>
+        <button
+          type="button"
+          className="link-btn muted"
+          onClick={simulatePoorGps}
+          title="Проверка DoD: имитация плохой точности GPS (accuracyM = 500)"
+        >
+          Тест плохого GPS (±500 м)
+        </button>
+      </div>
     </div>
   );
 }
 
 function PassengerSheet() {
   const areas = useServiceAreas().data?.features ?? [];
-  const center = useMapStore((s) => s.center);
-  const zone = center ? findZone(areas, center.lat, center.lon) : undefined;
+  const saved = useSavedPlaces().data?.items ?? [];
+  const pickup = useTripDraftStore((s) => s.pickup);
+  const dropoff = useTripDraftStore((s) => s.dropoff);
+  const setPickup = useTripDraftStore((s) => s.setPickup);
+  const setDropoff = useTripDraftStore((s) => s.setDropoff);
+  const swapPoints = useTripDraftStore((s) => s.swapPoints);
+  const openSearch = useTripDraftStore((s) => s.openSearch);
+  const openPin = useTripDraftStore((s) => s.openPin);
+  const openPlacesManager = useTripDraftStore((s) => s.openPlacesManager);
+
+  const home = saved.find((s) => s.kind === "home");
+  const work = saved.find((s) => s.kind === "work");
+
+  const tripDistanceM = pickup && dropoff ? distanceMeters(pickup.location, dropoff.location) : null;
+  const tooClose = tripDistanceM !== null && tripDistanceM < MIN_TRIP_DISTANCE_M;
+  const pickupOutOfZone = Boolean(pickup && !pickup.inServiceArea);
+
+  function applySavedQuick(place: SavedPlace) {
+    const inArea = areas.length === 0 ? true : Boolean(findZone(areas, place.location.lat, place.location.lon));
+    const draft: DraftPoint = {
+      source: "saved",
+      title: place.title,
+      subtitle: place.subtitle,
+      precision: "house",
+      location: place.location,
+      placeId: place.placeId,
+      providerRef: place.placeId ? `place:${place.placeId}` : `saved:${place.id}`,
+      inServiceArea: inArea,
+      entrance: place.entrance,
+      driverComment: place.driverComment,
+    };
+    // Если подача уже выбрана — быстрая кнопка заполняет «Куда», иначе — «Откуда» (если в зоне)
+    if (pickup) {
+      setDropoff(draft);
+    } else if (inArea) {
+      setPickup(draft);
+    } else {
+      setDropoff(draft);
+    }
+  }
 
   return (
     <div className="list">
-      <h2 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Куда едем?</h2>
-      <div className={`zone-chip ${zone ? "zone-chip--ok" : "zone-chip--bad"}`}>
-        {center ? (zone ? `Точка подачи в зоне: ${zone.properties.name}` : "Здесь мы пока не работаем") : "…"}
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <h2 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Куда едем?</h2>
+        <DevUserSelect filterRole="passenger" />
       </div>
-      <input className="input" placeholder="Откуда — появится в Фазе 2 (геокодинг)" disabled />
-      <input className="input" placeholder="Куда — появится в Фазе 2" disabled />
+
+      {/* Поля «Откуда» и «Куда» */}
+      <div className="route-fields">
+        <div className="route-fields__inputs">
+          <div className="address-field">
+            <span className="address-field__dot address-field__dot--a" aria-hidden>
+              A
+            </span>
+            <button
+              type="button"
+              className="address-field__btn"
+              onClick={() => openSearch("pickup")}
+              aria-label="Выбрать адрес подачи (Откуда)"
+            >
+              <span className="address-field__label">Откуда</span>
+              <span className={pickup ? "address-field__value" : "address-field__placeholder"}>
+                {pickup ? pickup.title : "Укажите адрес подачи"}
+              </span>
+              {pickup?.entrance && <span className="muted">подъезд {pickup.entrance}</span>}
+            </button>
+            <button
+              type="button"
+              className="address-field__pin"
+              onClick={() => openPin("pickup")}
+              title="Указать точку подачи на карте"
+              aria-label="Указать точку подачи на карте"
+            >
+              Карта
+            </button>
+          </div>
+
+          <div className="address-field">
+            <span className="address-field__dot address-field__dot--b" aria-hidden>
+              B
+            </span>
+            <button
+              type="button"
+              className="address-field__btn"
+              onClick={() => openSearch("dropoff")}
+              aria-label="Выбрать адрес назначения (Куда)"
+            >
+              <span className="address-field__label">Куда</span>
+              <span className={dropoff ? "address-field__value" : "address-field__placeholder"}>
+                {dropoff ? dropoff.title : "Куда поедем?"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="address-field__pin"
+              onClick={() => openPin("dropoff")}
+              title="Указать точку назначения на карте"
+              aria-label="Указать точку назначения на карте"
+            >
+              Карта
+            </button>
+          </div>
+        </div>
+
+        {(pickup || dropoff) && (
+          <button
+            type="button"
+            className="route-fields__swap"
+            onClick={swapPoints}
+            title="Поменять Откуда и Куда местами"
+            aria-label="Поменять Откуда и Куда местами"
+          >
+            ⇅
+          </button>
+        )}
+      </div>
+
+      {/* Быстрые чипы «Дом», «Работа», «Мои места» */}
+      <div className="quick-chips">
+        <button type="button" className="btn" onClick={() => (home ? applySavedQuick(home) : openPlacesManager())}>
+          🏠 {home ? "Дом" : "Добавить Дом"}
+        </button>
+        <button type="button" className="btn" onClick={() => (work ? applySavedQuick(work) : openPlacesManager())}>
+          💼 {work ? "Работа" : "Добавить Работу"}
+        </button>
+        <button type="button" className="btn" onClick={openPlacesManager}>
+          ⭐ Мои места ({saved.length})
+        </button>
+      </div>
+
+      {pickupOutOfZone && (
+        <div className="alert alert--danger">
+          Точка подачи находится вне зоны обслуживания Ташкента — перенесите точку A внутрь города.
+        </div>
+      )}
+
+      {tooClose && (
+        <div className="alert alert--warn">
+          Слишком близко для поездки ({tripDistanceM} м — меньше 100 м между подачей и назначением).
+        </div>
+      )}
+
+      {pickup && dropoff && !tooClose && !pickupOutOfZone && (
+        <div className="trip-ready card">
+          <div className="row">
+            <strong>Маршрут выбран</strong>
+            <span className="mono muted">
+              по прямой ~
+              {(tripDistanceM ?? 0) >= 1000 ? `${((tripDistanceM ?? 0) / 1000).toFixed(1)} км` : `${tripDistanceM} м`}
+            </span>
+          </div>
+          <div className="muted">Дорожный граф OSRM и расчёт цены в сумах появятся в Фазе 3.</div>
+        </div>
+      )}
+
       <LocationStatus />
     </div>
   );
@@ -41,18 +277,32 @@ function PassengerSheet() {
 export function PassengerScreen() {
   const theme = useAppStore((s) => s.theme);
   const areas = useServiceAreas().data?.features ?? [];
+  const pickup = useTripDraftStore((s) => s.pickup);
+  const dropoff = useTripDraftStore((s) => s.dropoff);
+  const mode = useTripDraftStore((s) => s.mode);
+  const activeField = useTripDraftStore((s) => s.activeField);
+
   return (
     <RoleLayout screen="passenger" fullBleed>
       <MapScreen cameraKey="passenger" theme={theme}>
         <GeolocationWatcher />
+        <GpsPickupAutofill />
         <ServiceAreaLayer areas={areas} />
         <MyLocationLayer />
-        <CenterPin />
+        <TripPointsLayer pickup={pickup} dropoff={dropoff} fitWhenBoth={mode === "idle"} />
         <MapControls />
         <GeoBanner />
-        <BottomSheet>
-          <PassengerSheet />
-        </BottomSheet>
+
+        {mode === "pin" && activeField ? (
+          <PinPickerOverlay field={activeField} areas={areas} />
+        ) : (
+          <BottomSheet initialSnap={1}>
+            <PassengerSheet />
+          </BottomSheet>
+        )}
+
+        {mode === "search" && activeField && <AddressSearchModal field={activeField} areas={areas} />}
+        {mode === "places" && <SavedPlacesModal />}
       </MapScreen>
     </RoleLayout>
   );

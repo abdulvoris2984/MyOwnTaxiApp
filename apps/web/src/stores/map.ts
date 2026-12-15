@@ -17,7 +17,7 @@ type MapState = {
   moving: boolean;
   debug: boolean;
   setGpsLocation: (loc: Omit<MyLocation, "source" | "ts">) => void;
-  setManualLocation: (lat: number, lon: number) => void;
+  setManualLocation: (lat: number, lon: number, accuracyM?: number) => void;
   clearManualLocation: () => void;
   setGeoPermission: (p: GeoPermission) => void;
   setGeoError: (e: string | null) => void;
@@ -44,8 +44,8 @@ export const useMapStore = create<MapState>((set, get) => ({
     if (get().myLocation?.source === "manual") return;
     set({ myLocation: { ...loc, source: "gps", ts: Date.now() }, geoError: null });
   },
-  setManualLocation: (lat, lon) =>
-    set({ myLocation: { lat, lon, accuracyM: 10, source: "manual", ts: Date.now() }, geoError: null }),
+  setManualLocation: (lat, lon, accuracyM = 10) =>
+    set({ myLocation: { lat, lon, accuracyM, source: "manual", ts: Date.now() }, geoError: null }),
   clearManualLocation: () => set({ myLocation: null }),
   setGeoPermission: (geoPermission) => set({ geoPermission }),
   setGeoError: (geoError) => set({ geoError }),

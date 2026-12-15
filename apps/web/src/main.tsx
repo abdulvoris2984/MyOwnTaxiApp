@@ -9,6 +9,7 @@ import { useAppStore } from "./stores/app";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/map.css";
+import "./styles/geocoding.css";
 
 // Тему ставим до первого рендера, чтобы не мигал светлый экран
 document.documentElement.dataset.theme = useAppStore.getState().theme;

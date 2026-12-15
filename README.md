@@ -4,7 +4,7 @@
 векторные карты, геокодинг, маршрутизация, реалтайм, диспетчеризация, гонки данных, деньги.
 Бюджет — 0 ₽: только open source. Полный план — [docs/master-plan.md](docs/master-plan.md).
 
-**Статус:** Фаза 1 готова — векторная карта города в своём стиле, зона обслуживания, геолокация. Дальше — Фаза 2 (геокодинг).
+**Статус:** Фаза 2 готова — локальный геокодер Photon 1.3 по Узбекистану, бэкенд-шлюз с кэшем H3, защитой от cache stampede, Lua rate limiter и circuit breaker, поиск адресов «Откуда / Куда», выбор пином на карте, сохранённые и недавние места, Dev-инспектор геокодера. Дальше — Фаза 3 (маршрутизация OSRM и предварительная цена).
 
 **Город:** Ташкент (код зоны `tas`, `Asia/Tashkent`, валюта `UZS`) — см. [ADR 0008](docs/adr/0008-city-tashkent.md). Примеры в мастер-плане написаны на московских координатах — подставляй ташкентские.
 
@@ -14,12 +14,13 @@
 - Docker Desktop
 - Git
 
-## Запуск за 5 команд
+## Запуск
 
 ```bash
 cp .env.example .env      # настройки; поменяй POSTGRES_PASSWORD и тот же пароль в DATABASE_URL
 npm install               # библиотеки для всех частей проекта
-npm run infra:up          # PostgreSQL + PostGIS, Redis, RedisInsight в Docker
+npm run photon:build      # один раз: собрать поисковый индекс Photon по Узбекистану (ru/uz/en)
+npm run infra:up          # PostgreSQL + PostGIS, Redis, RedisInsight, nginx с тайлами и Photon в Docker
 npm run db:reset          # создать базу, применить миграции, залить тестовые данные
 npm run dev               # API на :3000 и сайт на :5173
 ```
@@ -27,7 +28,7 @@ npm run dev               # API на :3000 и сайт на :5173
 Свои тайлы карты (по желанию — по умолчанию карта берётся с OpenFreeMap):
 
 ```bash
-npm run tiles:build       # вырезать город из сборки Protomaps (Ташкент ~21 МБ) + шрифты и иконки
+npm run tiles:build       # вырезать город из сборки Protomaps (Ташкент ~20 МБ) + шрифты и иконки
 npm run tiles:styles      # собрать свои стили taxi-light / taxi-dark
 npm run infra:up          # поднимет и nginx с тайлами на :8081
 ```
@@ -39,29 +40,30 @@ npm run infra:up          # поднимет и nginx с тайлами на :80
 | Что | Адрес |
 |---|---|
 | Лаунчер (сайт) | http://localhost:5173 |
+| Пассажир / водитель / симулятор / Dev-панель | http://localhost:5173/passenger · /driver · /sim · /dev |
 | API: живость | http://127.0.0.1:3000/health/live |
 | API: готовность | http://127.0.0.1:3000/health/ready |
 | Документация API (Swagger) | http://127.0.0.1:3000/docs |
+| Геокодер Photon (статус) | http://127.0.0.1:2322/status |
 | RedisInsight | http://localhost:5540 |
-| Пассажир / водитель / симулятор | http://localhost:5173/passenger · /driver · /sim |
 | Свои тайлы и стили (nginx) | http://localhost:8081/styles/taxi-light.json |
 
 ## Структура
 
 ```
 apps/
-  api/            сервер: Fastify + TypeScript (модульный монолит)
-  web/            сайт: React + Vite + MapLibre (лаунчер, карта пассажира, водителя, симулятора)
+  api/            сервер: Fastify + TypeScript (модульный монолит: health, meta, dev, identity, geo)
+  web/            сайт: React + Vite + MapLibre (лаунчер, пассажир, водитель, симулятор, dev-панель геокодера)
 packages/
   contracts/      Zod-схемы запросов/ответов — общие для сервера и сайта
-  geo/            чистые гео-функции: номер тайла, метры на пиксель
+  geo/            чистые гео-функции: тайлы Web Mercator, гаверсинус, H3, ray casting полигона
   tsconfig/       общие настройки TypeScript
 db/
   migrations/     SQL-миграции (dbmate)
-  seeds/          тестовые данные
-infra/            docker-compose, tiles/ (nginx, стили; скачанные тайлы и шрифты — не в git)
-scripts/          служебные скрипты
-docs/             план, ADR, реестры ключей Redis и кодов ошибок
+  seeds/          тестовые данные (флаги, зона Ташкента, dev-пользователи)
+infra/            docker-compose, tiles/ (nginx + стили), photon/ (Dockerfile геокодера; данные в infra/data/ — не в git)
+scripts/          сборка тайлов, стилей, индекса Photon и заливка сидов
+docs/             план, ADR 0001–0012, реестры ключей Redis и кодов ошибок
 ```
 
 ## Команды
@@ -77,6 +79,7 @@ docs/             план, ADR, реестры ключей Redis и кодов
 | `npm run db:new -- имя` | новая миграция |
 | `npm run db:seed` / `db:reset` | тестовые данные / пересоздать базу с нуля |
 | `npm run tiles:build` / `tiles:styles` | свои тайлы карты / свои стили карты |
+| `npm run photon:build` | скачать дамп и собрать индекс геокодера Photon по Узбекистану |
 
 ## Документация
 

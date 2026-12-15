@@ -12,6 +12,7 @@ export class DomainError extends Error {
     message: string,
     public readonly statusCode = 400,
     public readonly details?: unknown,
+    public readonly headers?: Readonly<Record<string, string>>,
   ) {
     super(message);
     this.name = "DomainError";
@@ -25,6 +26,11 @@ export function errorEnvelope(code: string, message: string, requestId: string, 
 export function registerErrorHandling(app: App): void {
   app.setErrorHandler((err, request, reply) => {
     if (err instanceof DomainError) {
+      if (err.headers) {
+        for (const [name, value] of Object.entries(err.headers)) {
+          reply.header(name, value);
+        }
+      }
       return reply.status(err.statusCode).send(errorEnvelope(err.code, err.message, request.id, err.details));
     }
 

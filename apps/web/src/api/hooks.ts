@@ -1,18 +1,40 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AutocompleteResponse,
+  DevCacheFlushResponse,
+  DevGeoInspectResponse,
+  DevGeoProvidersResponse,
+  DevUserList,
   FeatureFlag,
   FeatureFlagList,
   type FeatureFlagUpdate,
+  type GeocodingLang,
+  type GeocodingProviderName,
   HealthLive,
   HealthReady,
   InstanceList,
+  type LatLon,
   MapConfig,
   MetaResponse,
+  type PlaceRole,
+  RecentPlace,
+  RecentPlaceList,
+  type RecentPlaceUpsert,
+  ResolvedPlace,
+  type ResolvePlaceBody,
+  ReverseResponse,
+  SavedPlace,
+  type SavedPlaceCreate,
+  SavedPlaceList,
+  type SavedPlaceUpdate,
+  type SearchFeedbackBody,
   ServiceAreaCollection,
 } from "@taxi/contracts";
+import { H3_AUTOCOMPLETE_BIAS_RES, H3_REVERSE_PIN_RES, pointToH3Cell } from "@taxi/geo";
+import { z } from "zod";
 import { useAppStore } from "../stores/app";
 import { toastError } from "../stores/toasts";
-import { apiRequest } from "./client";
+import { ApiError, apiRequest } from "./client";
 
 /** TanStack Query — кэш данных сервера: сам перезапрашивает, хранит последнее значение, знает о загрузке и ошибках. */
 
@@ -61,7 +83,11 @@ export const useUpdateFlag = () => {
   return useMutation({
     mutationFn: ({ key, ...body }: FeatureFlagUpdate & { key: string }) =>
       apiRequest(`/api/v1/dev/flags/${encodeURIComponent(key)}`, { method: "PUT", body, schema: FeatureFlag }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["dev", "flags"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["dev", "flags"] });
+      qc.invalidateQueries({ queryKey: ["config", "map"] });
+      qc.invalidateQueries({ queryKey: ["dev", "geo-providers"] });
+    },
     onError: toastError,
   });
 };
@@ -72,6 +98,13 @@ export const useInstances = () =>
     queryFn: () => apiRequest("/api/v1/dev/instances", { schema: InstanceList }),
     refetchInterval: 10_000,
     retry: false,
+  });
+
+export const useDevUsers = () =>
+  useQuery({
+    queryKey: ["dev", "users"],
+    queryFn: () => apiRequest("/api/v1/dev/users", { schema: DevUserList }),
+    staleTime: 5 * 60_000,
   });
 
 /** Откуда брать карту (источник тайлов и стили) — решает сервер, флаг tiles.mode */
@@ -88,4 +121,246 @@ export const useServiceAreas = () =>
     queryKey: ["geo", "service-areas"],
     queryFn: () => apiRequest("/api/v1/geo/service-areas", { schema: ServiceAreaCollection }),
     staleTime: 5 * 60_000,
+  });
+
+// --- Фаза 2: Геокодинг, сохранённые и недавние места ---
+
+const retryOnRateLimit = (failureCount: number, error: Error) =>
+  error instanceof ApiError && error.status === 429 && failureCount < 2;
+
+const rateLimitDelay = (_attempt: number, error: Error) =>
+  error instanceof ApiError && error.retryAfterS ? error.retryAfterS * 1_000 : 1_000;
+
+export function useAutocomplete(params: {
+  query: string;
+  bias: LatLon | null;
+  sessionId: string;
+  lang?: GeocodingLang;
+  enabled?: boolean;
+}) {
+  const devUserId = useAppStore((s) => s.devUserId);
+  const trimmed = params.query.trim();
+  const bias = params.bias ?? { lat: 41.3111, lon: 69.2797 };
+  const biasCell = pointToH3Cell(bias, H3_AUTOCOMPLETE_BIAS_RES);
+  const lang = params.lang ?? "ru";
+  const canRun = (params.enabled ?? true) && trimmed.length >= 2;
+
+  return useQuery({
+    queryKey: ["geo", "ac", devUserId, trimmed.toLocaleLowerCase("ru"), biasCell, lang],
+    enabled: canRun,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    retry: retryOnRateLimit,
+    retryDelay: rateLimitDelay,
+    queryFn: ({ signal }) => {
+      const qs = new URLSearchParams({
+        q: trimmed,
+        lat: bias.lat.toFixed(6),
+        lon: bias.lon.toFixed(6),
+        limit: "8",
+        lang,
+        session: params.sessionId,
+      });
+      return apiRequest(`/api/v1/geo/autocomplete?${qs.toString()}`, {
+        schema: AutocompleteResponse,
+        signal,
+      });
+    },
+  });
+}
+
+export function useReverseGeocode(point: LatLon | null, opts: { enabled?: boolean; lang?: GeocodingLang } = {}) {
+  const devUserId = useAppStore((s) => s.devUserId);
+  const lang = opts.lang ?? "ru";
+  const cellR12 = point ? pointToH3Cell(point, H3_REVERSE_PIN_RES) : null;
+
+  return useQuery({
+    queryKey: ["geo", "rev", cellR12, lang, devUserId],
+    enabled: Boolean(point && cellR12 && (opts.enabled ?? true)),
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    retry: retryOnRateLimit,
+    retryDelay: rateLimitDelay,
+    queryFn: ({ signal }) => {
+      if (!point) throw new Error("Точка не задана");
+      const qs = new URLSearchParams({
+        lat: point.lat.toFixed(6),
+        lon: point.lon.toFixed(6),
+        lang,
+      });
+      return apiRequest(`/api/v1/geo/reverse?${qs.toString()}`, {
+        schema: ReverseResponse,
+        signal,
+      });
+    },
+  });
+}
+
+export function useSavedPlaces() {
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useQuery({
+    queryKey: ["places", "saved", devUserId],
+    queryFn: () => apiRequest("/api/v1/me/places/saved", { schema: SavedPlaceList }),
+    staleTime: 60_000,
+  });
+}
+
+export function useCreateSavedPlace() {
+  const qc = useQueryClient();
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useMutation({
+    mutationFn: (body: SavedPlaceCreate) =>
+      apiRequest("/api/v1/me/places/saved", { method: "POST", body, schema: SavedPlace }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onError: toastError,
+  });
+}
+
+export function useUpdateSavedPlace() {
+  const qc = useQueryClient();
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useMutation({
+    mutationFn: ({ id, ...body }: SavedPlaceUpdate & { id: string }) =>
+      apiRequest(`/api/v1/me/places/saved/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body,
+        schema: SavedPlace,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onError: toastError,
+  });
+}
+
+export function useDeleteSavedPlace() {
+  const qc = useQueryClient();
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiRequest(`/api/v1/me/places/saved/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        schema: z.null(),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onError: toastError,
+  });
+}
+
+export function useRecentPlaces(role: PlaceRole, limit = 10) {
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useQuery({
+    queryKey: ["places", "recent", devUserId, role, limit],
+    queryFn: () =>
+      apiRequest(`/api/v1/me/places/recent?role=${role}&limit=${limit}`, {
+        schema: RecentPlaceList,
+      }),
+    staleTime: 30_000,
+  });
+}
+
+export function useRecordRecentPlace() {
+  const qc = useQueryClient();
+  const devUserId = useAppStore((s) => s.devUserId);
+  return useMutation({
+    mutationFn: (body: RecentPlaceUpsert) =>
+      apiRequest("/api/v1/me/places/recent", { method: "POST", body, schema: RecentPlace }),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["places", "recent", devUserId, vars.role] });
+    },
+  });
+}
+
+export function useResolvePlace() {
+  return useMutation({
+    mutationFn: (body: ResolvePlaceBody) =>
+      apiRequest("/api/v1/geo/places/resolve", { method: "POST", body, schema: ResolvedPlace }),
+  });
+}
+
+export function useRecordSearchFeedback() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SearchFeedbackBody) =>
+      apiRequest("/api/v1/geo/search-feedback", { method: "POST", body, schema: z.null() }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["dev", "geo-providers"] }),
+  });
+}
+
+// --- Dev-панель геокодера ---
+
+export const useDevGeoProviders = () =>
+  useQuery({
+    queryKey: ["dev", "geo-providers"],
+    queryFn: () => apiRequest("/api/v1/dev/geo/providers", { schema: DevGeoProvidersResponse }),
+    refetchInterval: 3_000,
+    retry: false,
+  });
+
+export const useForceOpenGeoProvider = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, durationMs = 20_000 }: { name: GeocodingProviderName; durationMs?: number }) =>
+      apiRequest(`/api/v1/dev/geo/providers/${name}/force-open`, {
+        method: "POST",
+        body: { durationMs },
+        schema: DevGeoProvidersResponse,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["dev", "geo-providers"] }),
+    onError: toastError,
+  });
+};
+
+export const useResetGeoProvider = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: GeocodingProviderName) =>
+      apiRequest(`/api/v1/dev/geo/providers/${name}/reset`, {
+        method: "POST",
+        schema: DevGeoProvidersResponse,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["dev", "geo-providers"] }),
+    onError: toastError,
+  });
+};
+
+export const useFlushGeoCache = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest("/api/v1/dev/geo/cache/flush", {
+        method: "POST",
+        schema: DevCacheFlushResponse,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["geo", "ac"] });
+      qc.invalidateQueries({ queryKey: ["geo", "rev"] });
+    },
+    onError: toastError,
+  });
+};
+
+export const useDevGeoInspect = () =>
+  useMutation({
+    mutationFn: (params: {
+      provider: GeocodingProviderName;
+      q: string;
+      lat?: number;
+      lon?: number;
+      lang?: GeocodingLang;
+    }) => {
+      const qs = new URLSearchParams({
+        provider: params.provider,
+        q: params.q,
+        lang: params.lang ?? "ru",
+        limit: "8",
+      });
+      if (params.lat !== undefined && params.lon !== undefined) {
+        qs.set("lat", params.lat.toFixed(6));
+        qs.set("lon", params.lon.toFixed(6));
+      }
+      return apiRequest(`/api/v1/dev/geo/inspect?${qs.toString()}`, {
+        schema: DevGeoInspectResponse,
+      });
+    },
+    onError: toastError,
   });

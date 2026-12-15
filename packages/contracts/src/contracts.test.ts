@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ErrorEnvelope, FeatureFlagKey, HealthReady, LatLon, MetaResponse } from "./index";
+import {
+  AutocompleteQuery,
+  ErrorEnvelope,
+  FeatureFlagKey,
+  HealthReady,
+  LatLon,
+  MetaResponse,
+  SavedPlaceCreate,
+  SearchFeedbackBody,
+} from "./index";
 
 describe("LatLon", () => {
   it("принимает нормальную точку", () => {
@@ -61,5 +70,39 @@ describe("FeatureFlagKey", () => {
   });
   it.each(["Dispatch", "a b", "x-y", ""])("отклоняет %j", (key) => {
     expect(FeatureFlagKey.safeParse(key).success).toBe(false);
+  });
+});
+
+describe("Контракты геокодинга и мест (Фаза 2)", () => {
+  it("AutocompleteQuery: отсекает 1 символ и строки длиннее 200 символов", () => {
+    expect(AutocompleteQuery.safeParse({ q: "а" }).success).toBe(false);
+    expect(AutocompleteQuery.safeParse({ q: "   а   " }).success).toBe(false);
+    expect(AutocompleteQuery.safeParse({ q: "а".repeat(201) }).success).toBe(false);
+    const ok = AutocompleteQuery.safeParse({ q: "  Амира Темура 4 ", lat: "41.3111", lon: "69.2797" });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.q).toBe("Амира Темура 4");
+      expect(ok.data.limit).toBe(8);
+      expect(ok.data.lang).toBe("ru");
+    }
+  });
+
+  it("SavedPlaceCreate: ограничивает длину комментария водителю 300 символами", () => {
+    const base = { kind: "home", title: "Амира Темура, 15", location: { lat: 41.3111, lon: 69.2797 } };
+    expect(SavedPlaceCreate.safeParse({ ...base, driverComment: "Шлагбаум со двора" }).success).toBe(true);
+    expect(SavedPlaceCreate.safeParse({ ...base, driverComment: "x".repeat(301) }).success).toBe(false);
+  });
+
+  it("SearchFeedbackBody: selectedRank может быть null («ушёл без выбора»), но не 0", () => {
+    const base = {
+      sessionId: "019ac000-0000-7000-8000-000000000099",
+      queryNorm: "амира темура",
+      provider: "photon",
+      resultCount: 5,
+      latencyMs: 25,
+    };
+    expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: null }).success).toBe(true);
+    expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: 1 }).success).toBe(true);
+    expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: 0 }).success).toBe(false);
   });
 });

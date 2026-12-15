@@ -9,9 +9,9 @@ const SNAPS = [0.16, 0.45, 0.85];
  * при отпускании «доезжает» до ближайшей точки фиксации с учётом скорости жеста.
  * Свою высоту сообщает в стор — карта делает setPadding и центр уезжает в видимую часть.
  */
-export function BottomSheet({ children }: { children: ReactNode }) {
+export function BottomSheet({ children, initialSnap = 0 }: { children: ReactNode; initialSnap?: number }) {
   const [viewport, setViewport] = useState(() => window.innerHeight);
-  const [snapIndex, setSnapIndex] = useState(0);
+  const [snapIndex, setSnapIndex] = useState(initialSnap);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const drag = useRef<{ startY: number; startH: number; lastY: number; lastT: number; velocity: number } | null>(null);
   const setSheetHeight = useMapStore((s) => s.setSheetHeight);

@@ -93,6 +93,27 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # Геокодер Photon 1.3 (Фаза 2): автодополнение и обратный геокодинг по Узбекистану — http://127.0.0.1:2322
+  # Индекс собирает npm run photon:build в infra/data/photon/photon_data
+  photon:
+    build:
+      context: ./photon
+    image: yandexclone-photon:1.3.0
+    environment:
+      JAVA_OPTS: "-Xms512m -Xmx1g"
+      PHOTON_DEFAULT_LANG: "ru"
+    ports:
+      - "127.0.0.1:2322:2322"
+    volumes:
+      - ./data/photon:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:2322/status"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
 # Именованные тома: данные переживают пересоздание контейнеров
 volumes:
   pgdata:

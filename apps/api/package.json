@@ -16,6 +16,7 @@
     "@fastify/swagger": "^9.9.5",
     "@fastify/swagger-ui": "^6.1.5",
     "@taxi/contracts": "^0.0.0",
+    "@taxi/geo": "^0.0.0",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
     "ioredis": "^6.1.0",

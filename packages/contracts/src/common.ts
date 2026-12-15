@@ -11,7 +11,16 @@ export const LatLon = z.object({
 export type LatLon = z.infer<typeof LatLon>;
 
 /** Стабильные коды ошибок. Фронтенд решает по коду, что показать пользователю. */
-export const ErrorCode = z.enum(["VALIDATION_FAILED", "NOT_FOUND", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"]);
+export const ErrorCode = z.enum([
+  "VALIDATION_FAILED",
+  "UNAUTHORIZED",
+  "NOT_FOUND",
+  "SAVED_PLACE_KIND_TAKEN",
+  "RATE_LIMITED",
+  "INTERNAL_ERROR",
+  "SERVICE_UNAVAILABLE",
+  "GEOCODER_UNAVAILABLE",
+]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
 /** Единый конверт ошибки: любой ответ 4xx/5xx нашего API выглядит так. */

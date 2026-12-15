@@ -28,7 +28,8 @@
     "db:seed": "node --env-file=.env scripts/db-seed.mjs",
     "db:reset": "dbmate --wait drop && dbmate --no-dump-schema up && npm run db:seed",
     "tiles:build": "node --env-file=.env scripts/build-tiles.mjs",
-    "tiles:styles": "node --env-file=.env scripts/build-styles.mjs"
+    "tiles:styles": "node --env-file=.env scripts/build-styles.mjs",
+    "photon:build": "node --env-file=.env scripts/build-photon.mjs"
   },
   "type": "module",
   "devDependencies": {

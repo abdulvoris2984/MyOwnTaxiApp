@@ -1,4 +1,11 @@
 import {
+  DevCacheFlushResponse,
+  DevForceOpenBody,
+  DevGeoInspectQuery,
+  DevGeoInspectResponse,
+  DevGeoProvidersResponse,
+  DevProviderParams,
+  DevUserList,
   FeatureFlag,
   FeatureFlagList,
   FeatureFlagParams,
@@ -9,10 +16,14 @@ import {
 import type { AppDeps } from "../../deps";
 import { INSTANCE_KEY_PREFIX } from "../../platform/heartbeat";
 import type { App } from "../../platform/http";
+import type { GeocodingGateway } from "../geo";
+import { createRequireUser, getAuthUser, listUsers } from "../identity";
 import { listFlags, upsertFlag } from "./flags.repository";
 
 /** Отладочные эндпоинты. Регистрируются только вне production (см. app.ts). */
-export function registerDevRoutes(app: App, deps: AppDeps): void {
+export function registerDevRoutes(app: App, deps: AppDeps, geocoding: GeocodingGateway): void {
+  const requireUser = createRequireUser(deps);
+
   app.get(
     "/api/v1/dev/flags",
     { schema: { tags: ["dev"], summary: "Список фича-флагов", response: { 200: FeatureFlagList } } },
@@ -64,6 +75,90 @@ export function registerDevRoutes(app: App, deps: AppDeps): void {
         });
       }
       return { items };
+    },
+  );
+
+  app.get(
+    "/api/v1/dev/users",
+    {
+      schema: { tags: ["dev"], summary: "Сидированные пользователи для X-Dev-User-Id", response: { 200: DevUserList } },
+    },
+    async () => ({ items: await listUsers(deps.sql) }),
+  );
+
+  app.get(
+    "/api/v1/dev/geo/providers",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Состояние геокодеров, их circuit breaker'ов и метрика качества поиска (MRR)",
+        response: { 200: DevGeoProvidersResponse },
+      },
+    },
+    async () => geocoding.getProvidersStatus(),
+  );
+
+  app.post(
+    "/api/v1/dev/geo/providers/:name/force-open",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Принудительно открыть circuit breaker геокодера (тест деградации)",
+        params: DevProviderParams,
+        body: DevForceOpenBody.optional(),
+        response: { 200: DevGeoProvidersResponse },
+      },
+    },
+    async (request) => {
+      const durationMs = request.body?.durationMs ?? 15_000;
+      geocoding.forceOpenProvider(request.params.name, durationMs);
+      request.log.warn({ provider: request.params.name, durationMs }, "circuit breaker геокодера открыт вручную");
+      return geocoding.getProvidersStatus();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/geo/providers/:name/reset",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Сбросить circuit breaker геокодера обратно в closed",
+        params: DevProviderParams,
+        response: { 200: DevGeoProvidersResponse },
+      },
+    },
+    async (request) => {
+      geocoding.resetProvider(request.params.name);
+      return geocoding.getProvidersStatus();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/geo/cache/flush",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Очистить кэш геокодинга в Redis (SCAN + UNLINK)",
+        response: { 200: DevCacheFlushResponse },
+      },
+    },
+    async () => ({ deletedKeys: await geocoding.flushCache() }),
+  );
+
+  app.get(
+    "/api/v1/dev/geo/inspect",
+    {
+      preHandler: [requireUser],
+      schema: {
+        tags: ["dev"],
+        summary: "Сравнить сырой JSON провайдера и нормализованный ответ нашего шлюза",
+        querystring: DevGeoInspectQuery,
+        response: { 200: DevGeoInspectResponse },
+      },
+    },
+    async (request) => {
+      const user = getAuthUser(request);
+      return geocoding.inspectRawAndNormalized(user.id, request.query);
     },
   );
 }

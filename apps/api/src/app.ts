@@ -5,8 +5,10 @@ import swaggerUi from "@fastify/swagger-ui";
 import { jsonSchemaTransform } from "fastify-type-provider-zod";
 import type { AppDeps } from "./deps";
 import { registerDevRoutes } from "./modules/dev/routes";
+import { GeocodingGateway } from "./modules/geo";
 import { registerGeoRoutes } from "./modules/geo/routes";
 import { registerHealthRoutes } from "./modules/health/routes";
+import { registerDevAuth } from "./modules/identity";
 import { registerMetaRoutes } from "./modules/meta/routes";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
@@ -19,18 +21,21 @@ import { registerRequestContext } from "./platform/request-context";
 export async function buildApp(deps: AppDeps) {
   const app = createHttpApp(deps.log);
   const isProduction = deps.config.appEnv === "production";
+  const geocoding = deps.geocoding ?? new GeocodingGateway(deps);
+  const fullDeps: AppDeps = { ...deps, geocoding };
 
   registerRequestContext(app);
   registerErrorHandling(app);
+  registerDevAuth(app);
 
   // Базовые security-заголовки. CSP выключен: API отдаёт JSON, а Swagger UI в dev требует inline-скриптов (вернёмся в Фазе 14).
   await app.register(helmet, { contentSecurityPolicy: false });
-  // Разрешаем запросы с фронтенда (другой порт = другой origin) и даём ему прочитать x-request-id.
+  // Разрешаем запросы с фронтенда (другой порт = другой origin) и даём ему прочитать x-request-id и retry-after.
   // Методы перечисляем явно: по умолчанию @fastify/cors разрешает только GET/HEAD/POST, и браузер блокирует PUT.
   await app.register(cors, {
     origin: deps.config.corsOrigins,
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
-    exposedHeaders: ["x-request-id"],
+    exposedHeaders: ["x-request-id", "retry-after"],
   });
 
   if (!isProduction) {
@@ -43,10 +48,10 @@ export async function buildApp(deps: AppDeps) {
     await app.register(swaggerUi, { routePrefix: "/docs" });
   }
 
-  registerHealthRoutes(app, deps);
-  registerMetaRoutes(app, deps);
-  registerGeoRoutes(app, deps);
-  if (!isProduction) registerDevRoutes(app, deps);
+  registerHealthRoutes(app, fullDeps);
+  registerMetaRoutes(app, fullDeps);
+  registerGeoRoutes(app, fullDeps, geocoding);
+  if (!isProduction) registerDevRoutes(app, fullDeps, geocoding);
 
   return app;
 }

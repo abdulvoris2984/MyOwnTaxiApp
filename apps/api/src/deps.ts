@@ -1,5 +1,6 @@
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
+import type { GeocodingGateway } from "./modules/geo";
 import type { Clock } from "./platform/clock";
 import type { Config } from "./platform/config";
 import type { Sql } from "./platform/db";
@@ -19,4 +20,5 @@ export type AppDeps = {
   shutdown: { readonly isShuttingDown: boolean };
   version: string;
   startedAt: Date;
+  geocoding?: GeocodingGateway;
 };

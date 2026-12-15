@@ -32,6 +32,21 @@ const ConfigSchema = z.object({
     .string()
     .regex(/^[a-z0-9_]+$/, "Только латиница в нижнем регистре, цифры и _")
     .default("tas"),
+  /** Основной геокодер Photon (Фаза 2) */
+  PHOTON_URL: z.url().default("http://127.0.0.1:2322"),
+  /** Запасной геокодер Nominatim (опционально; пустая строка — отключён) */
+  NOMINATIM_URL: z
+    .string()
+    .optional()
+    .transform((v) => {
+      const trimmed = v?.trim();
+      return trimmed ? trimmed : null;
+    })
+    .pipe(z.url().nullable()),
+  /** Обязательный идентифицирующий User-Agent при обращениях к геокодерам OSM */
+  GEOCODING_USER_AGENT: z.string().min(1).default("YandexClone-Dev/0.1 (local educational project)"),
+  /** Таймаут основного геокодера, мс (бюджет: основной ~1500 мс + запасной ~500 мс ≤ 2 с) */
+  GEOCODING_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(1500),
 });
 
 export type Config = {
@@ -45,6 +60,12 @@ export type Config = {
   gitSha: string | null;
   tilesBaseUrl: string;
   serviceArea: string;
+  geocoding: {
+    photonUrl: string;
+    nominatimUrl: string | null;
+    userAgent: string;
+    timeoutMs: number;
+  };
 };
 
 export class ConfigError extends Error {
@@ -76,5 +97,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitSha: e.GIT_SHA ?? null,
     tilesBaseUrl: e.TILES_BASE_URL.replace(/\/$/, ""),
     serviceArea: e.SERVICE_AREA,
+    geocoding: {
+      photonUrl: e.PHOTON_URL.replace(/\/$/, ""),
+      nominatimUrl: e.NOMINATIM_URL ? e.NOMINATIM_URL.replace(/\/$/, "") : null,
+      userAgent: e.GEOCODING_USER_AGENT,
+      timeoutMs: e.GEOCODING_TIMEOUT_MS,
+    },
   };
 }
