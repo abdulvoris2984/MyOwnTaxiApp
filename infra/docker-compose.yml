@@ -114,6 +114,24 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # Дорожный роутер OSRM 6.0 (Фаза 3, алгоритм MLD): маршруты, привязка к дороге и матрица времени — http://127.0.0.1:5000
+  # Граф Ташкента собирает npm run osrm:build в infra/data/osrm/<версия>/city.osrm.*
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./data/osrm:/data:ro
+      - ./osrm/entrypoint.sh:/entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/nearest/v1/driving/69.2797,41.3111?number=1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
 # Именованные тома: данные переживают пересоздание контейнеров
 volumes:
   pgdata:

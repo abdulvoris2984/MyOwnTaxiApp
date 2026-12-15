@@ -26,6 +26,7 @@ export type CircuitBreakerSnapshot = {
   state: CircuitState;
   failures: number;
   p50Ms: number | null;
+  p95Ms: number | null;
   lastError: string | null;
   openedUntil: string | null;
 };
@@ -114,7 +115,8 @@ export class CircuitBreaker {
     return {
       state: effectiveState,
       failures: this.failures,
-      p50Ms: this.computeMedianMs(),
+      p50Ms: this.computePercentileMs(0.5),
+      p95Ms: this.computePercentileMs(0.95),
       lastError: this.lastError,
       openedUntil:
         effectiveState === "open" && this.openedUntilMs !== null ? new Date(this.openedUntilMs).toISOString() : null,
@@ -147,10 +149,10 @@ export class CircuitBreaker {
     }
   }
 
-  private computeMedianMs(): number | null {
+  private computePercentileMs(quantile: number): number | null {
     if (this.durationsMs.length === 0) return null;
     const sorted = [...this.durationsMs].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    return sorted[mid] ?? null;
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * quantile) - 1));
+    return sorted[idx] ?? null;
   }
 }

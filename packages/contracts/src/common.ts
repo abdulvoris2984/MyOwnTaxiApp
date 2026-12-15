@@ -16,10 +16,18 @@ export const ErrorCode = z.enum([
   "UNAUTHORIZED",
   "NOT_FOUND",
   "SAVED_PLACE_KIND_TAKEN",
+  "PICKUP_OUTSIDE_SERVICE_AREA",
+  "TOO_CLOSE",
+  "TOO_FAR",
+  "POINT_NOT_ROUTABLE",
+  "ROUTE_NOT_FOUND",
+  "QUOTE_EXPIRED",
+  "QUOTE_NOT_FOUND",
   "RATE_LIMITED",
   "INTERNAL_ERROR",
   "SERVICE_UNAVAILABLE",
   "GEOCODER_UNAVAILABLE",
+  "ROUTING_UNAVAILABLE",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

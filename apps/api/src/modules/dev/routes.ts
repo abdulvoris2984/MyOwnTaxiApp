@@ -5,6 +5,13 @@ import {
   DevGeoInspectResponse,
   DevGeoProvidersResponse,
   DevProviderParams,
+  DevRouteInspectBody,
+  DevRouteInspectResponse,
+  DevRoutingHealthResponse,
+  DevSimulatePricingBody,
+  DevSimulatePricingResponse,
+  DevTableRequestBody,
+  DevTableResponse,
   DevUserList,
   FeatureFlag,
   FeatureFlagList,
@@ -18,10 +25,17 @@ import { INSTANCE_KEY_PREFIX } from "../../platform/heartbeat";
 import type { App } from "../../platform/http";
 import type { GeocodingGateway } from "../geo";
 import { createRequireUser, getAuthUser, listUsers } from "../identity";
+import type { PricingService } from "../pricing";
+import type { RoutingService } from "../routing";
 import { listFlags, upsertFlag } from "./flags.repository";
 
 /** Отладочные эндпоинты. Регистрируются только вне production (см. app.ts). */
-export function registerDevRoutes(app: App, deps: AppDeps, geocoding: GeocodingGateway): void {
+export function registerDevRoutes(
+  app: App,
+  deps: AppDeps,
+  services: { geocoding: GeocodingGateway; routing: RoutingService; pricing: PricingService },
+): void {
+  const { geocoding, routing, pricing } = services;
   const requireUser = createRequireUser(deps);
 
   app.get(
@@ -85,6 +99,8 @@ export function registerDevRoutes(app: App, deps: AppDeps, geocoding: GeocodingG
     },
     async () => ({ items: await listUsers(deps.sql) }),
   );
+
+  // --- Фаза 2: Геокодинг ---
 
   app.get(
     "/api/v1/dev/geo/providers",
@@ -160,5 +176,93 @@ export function registerDevRoutes(app: App, deps: AppDeps, geocoding: GeocodingG
       const user = getAuthUser(request);
       return geocoding.inspectRawAndNormalized(user.id, request.query);
     },
+  );
+
+  // --- Фаза 3: Маршруты OSRM, матрица /table и симулятор цены ---
+
+  app.get(
+    "/api/v1/dev/routing/health",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Здоровье роутера OSRM: версия графа, состояние circuit breaker и задержки p50/p95",
+        response: { 200: DevRoutingHealthResponse },
+      },
+    },
+    async () => routing.getHealth(),
+  );
+
+  app.post(
+    "/api/v1/dev/routing/force-open",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Принудительно открыть circuit breaker OSRM (тест запасной оценки approximate)",
+        body: DevForceOpenBody.optional(),
+        response: { 200: DevRoutingHealthResponse },
+      },
+    },
+    async (request) => {
+      routing.forceOpenBreaker(request.body?.durationMs ?? 15_000);
+      return routing.getHealth();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/routing/reset",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Сбросить circuit breaker OSRM в состояние closed",
+        response: { 200: DevRoutingHealthResponse },
+      },
+    },
+    async () => {
+      routing.resetBreaker();
+      return routing.getHealth();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/routing/table",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Матрица времени подачи (/table N×M) со сравнением против N отдельных вызовов /route",
+        body: DevTableRequestBody,
+        response: { 200: DevTableResponse },
+      },
+    },
+    async (request) => routing.computeTable(request.body),
+  );
+
+  app.post(
+    "/api/v1/dev/routing/inspect",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Сырой ответ OSRM, манёвры steps и сравнение числа вершин full vs simplified",
+        body: DevRouteInspectBody,
+        response: { 200: DevRouteInspectResponse },
+      },
+    },
+    async (request) => {
+      const eta = await pricing.resolveCurrentEtaContext();
+      return routing.inspectRoute(request.body, eta);
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/pricing/simulate",
+    {
+      schema: {
+        tags: ["dev"],
+        summary:
+          "Рассчитать цену для произвольных метрик и любого момента времени (проверка часа пик и версий тарифов)",
+        body: DevSimulatePricingBody,
+        response: { 200: DevSimulatePricingResponse },
+      },
+    },
+    async (request) => pricing.simulate(request.body),
   );
 }

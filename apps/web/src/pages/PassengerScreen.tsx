@@ -1,14 +1,16 @@
-import type { SavedPlace } from "@taxi/contracts";
+import type { CreateQuotesResponse, SavedPlace } from "@taxi/contracts";
 import { distanceMeters } from "@taxi/geo";
-import { useEffect, useRef } from "react";
-import { useReverseGeocode, useSavedPlaces, useServiceAreas } from "../api/hooks";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuotesQuery, useReverseGeocode, useSavedPlaces, useServiceAreas } from "../api/hooks";
 import { AddressSearchModal } from "../components/AddressSearchModal";
 import { DevUserSelect } from "../components/DevUserSelect";
 import { PinPickerOverlay } from "../components/PinPickerSheet";
 import { RoleLayout } from "../components/RoleLayout";
 import { SavedPlacesModal } from "../components/SavedPlacesModal";
+import { TariffCards } from "../components/TariffCards";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
+import { RouteLayer } from "../map/layers/RouteLayer";
 import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
 import { TripPointsLayer } from "../map/layers/TripPointsLayer";
 import { MapControls } from "../map/MapControls";
@@ -111,7 +113,19 @@ function LocationStatus() {
   );
 }
 
-function PassengerSheet() {
+function PassengerSheet({
+  quotes,
+  quotesLoading,
+  quotesFetching,
+  quotesError,
+  onRefreshQuotes,
+}: {
+  quotes: CreateQuotesResponse | undefined;
+  quotesLoading: boolean;
+  quotesFetching: boolean;
+  quotesError: Error | null;
+  onRefreshQuotes: () => void;
+}) {
   const areas = useServiceAreas().data?.features ?? [];
   const saved = useSavedPlaces().data?.items ?? [];
   const pickup = useTripDraftStore((s) => s.pickup);
@@ -144,7 +158,6 @@ function PassengerSheet() {
       entrance: place.entrance,
       driverComment: place.driverComment,
     };
-    // Если подача уже выбрана — быстрая кнопка заполняет «Куда», иначе — «Откуда» (если в зоне)
     if (pickup) {
       setDropoff(draft);
     } else if (inArea) {
@@ -256,17 +269,23 @@ function PassengerSheet() {
         </div>
       )}
 
-      {pickup && dropoff && !tooClose && !pickupOutOfZone && (
-        <div className="trip-ready card">
-          <div className="row">
-            <strong>Маршрут выбран</strong>
-            <span className="mono muted">
-              по прямой ~
-              {(tripDistanceM ?? 0) >= 1000 ? `${((tripDistanceM ?? 0) / 1000).toFixed(1)} км` : `${tripDistanceM} м`}
-            </span>
-          </div>
-          <div className="muted">Дорожный граф OSRM и расчёт цены в сумах появятся в Фазе 3.</div>
+      {quotesLoading && !tooClose && !pickupOutOfZone && (
+        <div className="skeleton-list" aria-busy="true">
+          <div className="skeleton-row" />
         </div>
+      )}
+
+      {quotesError && !tooClose && !pickupOutOfZone && (
+        <div className="alert alert--danger">
+          <div>{quotesError.message}</div>
+          <button type="button" className="btn" style={{ marginTop: 6 }} onClick={onRefreshQuotes}>
+            Повторить расчёт
+          </button>
+        </div>
+      )}
+
+      {quotes && !tooClose && !pickupOutOfZone && (
+        <TariffCards quotes={quotes} isFetching={quotesFetching} onRequestRefresh={onRefreshQuotes} />
       )}
 
       <LocationStatus />
@@ -281,6 +300,29 @@ export function PassengerScreen() {
   const dropoff = useTripDraftStore((s) => s.dropoff);
   const mode = useTripDraftStore((s) => s.mode);
   const activeField = useTripDraftStore((s) => s.activeField);
+  const selectedRouteId = useTripDraftStore((s) => s.selectedRouteId);
+  const setSelectedRouteId = useTripDraftStore((s) => s.setSelectedRouteId);
+
+  const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const requestRefresh = useCallback(() => setRefreshEpoch((n) => n + 1), []);
+
+  const canQuote = Boolean(
+    pickup &&
+      dropoff &&
+      pickup.inServiceArea &&
+      distanceMeters(pickup.location, dropoff.location) >= MIN_TRIP_DISTANCE_M,
+  );
+
+  const quotesQuery = useQuotesQuery({
+    pickup: pickup ? { ...pickup.location, title: pickup.title } : null,
+    dropoff: dropoff ? { ...dropoff.location, title: dropoff.title } : null,
+    routeId: selectedRouteId,
+    enabled: canQuote,
+    refreshEpoch,
+  });
+
+  const activeQuotes = canQuote ? quotesQuery.data : undefined;
+  const isApprox = Boolean(activeQuotes?.options[0]?.approximate);
 
   return (
     <RoleLayout screen="passenger" fullBleed>
@@ -288,16 +330,30 @@ export function PassengerScreen() {
         <GeolocationWatcher />
         <GpsPickupAutofill />
         <ServiceAreaLayer areas={areas} />
+        <RouteLayer
+          route={activeQuotes?.route ?? null}
+          approximate={isApprox}
+          userPickup={pickup?.userPoint ?? pickup?.location ?? null}
+          userDropoff={dropoff?.userPoint ?? dropoff?.location ?? null}
+          fitToRoute={mode === "idle" && Boolean(activeQuotes)}
+          onSelectAlternative={setSelectedRouteId}
+        />
         <MyLocationLayer />
-        <TripPointsLayer pickup={pickup} dropoff={dropoff} fitWhenBoth={mode === "idle"} />
+        <TripPointsLayer pickup={pickup} dropoff={dropoff} fitWhenBoth={mode === "idle" && !activeQuotes} />
         <MapControls />
         <GeoBanner />
 
         {mode === "pin" && activeField ? (
           <PinPickerOverlay field={activeField} areas={areas} />
         ) : (
-          <BottomSheet initialSnap={1}>
-            <PassengerSheet />
+          <BottomSheet initialSnap={activeQuotes ? 1 : 1}>
+            <PassengerSheet
+              quotes={activeQuotes}
+              quotesLoading={canQuote && quotesQuery.isLoading}
+              quotesFetching={quotesQuery.isFetching}
+              quotesError={canQuote && quotesQuery.error instanceof Error ? quotesQuery.error : null}
+              onRefreshQuotes={requestRefresh}
+            />
           </BottomSheet>
         )}
 

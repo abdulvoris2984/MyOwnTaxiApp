@@ -1,22 +1,58 @@
-import type { GeocodingLang, GeocodingProviderName, ProviderStatus } from "@taxi/contracts";
+import type { ApproachMode, GeocodingLang, GeocodingProviderName, LatLon, ProviderStatus } from "@taxi/contracts";
 import { useState } from "react";
 import {
   useDevGeoInspect,
   useDevGeoProviders,
+  useDevRouteInspect,
+  useDevRoutingHealth,
+  useDevRoutingTable,
+  useDevSimulatePricing,
   useFlushGeoCache,
   useForceOpenGeoProvider,
+  useForceOpenOsrm,
   useResetGeoProvider,
+  useResetOsrm,
   useUpdateFlag,
 } from "../api/hooks";
 import { DevUserSelect } from "../components/DevUserSelect";
 import { HighlightedText } from "../components/HighlightedText";
 import { RoleLayout } from "../components/RoleLayout";
+import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/money";
 import { useToasts } from "../stores/toasts";
+
+type DevTab = "geo" | "routing" | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
   { label: "Ташкент · Базар Чорсу", lat: 41.3266, lon: 69.2367 },
   { label: "Самарканд · Регистан (проверка bias)", lat: 39.6542, lon: 66.9597 },
+];
+
+const ROUTE_PRESETS: { label: string; pickup: LatLon; dropoff: LatLon }[] = [
+  {
+    label: "Сквер Амира Темура → Базар Чорсу (кольцо и односторонние)",
+    pickup: { lat: 41.3111, lon: 69.2797 },
+    dropoff: { lat: 41.3266, lon: 69.2367 },
+  },
+  {
+    label: "Сквер Амира Темура → Аэропорт Ташкент (доплата зоны)",
+    pickup: { lat: 41.3111, lon: 69.2797 },
+    dropoff: { lat: 41.2579, lon: 69.2812 },
+  },
+  {
+    label: "Проспект Навои (противоположная сторона улицы — тест curb)",
+    pickup: { lat: 41.3212, lon: 69.2548 },
+    dropoff: { lat: 41.3198, lon: 69.2715 },
+  },
+];
+
+const TIME_PRESETS = [
+  { label: "Будни 09:00 Ташкент (Утренний час пик ×1.35)", iso: "2026-12-15T04:00:00.000Z" },
+  { label: "Будни 18:00 Ташкент (Вечерний час пик ×1.40)", iso: "2026-12-15T13:00:00.000Z" },
+  { label: "Будни 13:00 Ташкент (Обычный трафик ×1.00)", iso: "2026-12-15T08:00:00.000Z" },
+  { label: "Ночь 23:30 Ташкент (Свободные дороги ×0.90)", iso: "2026-12-15T18:30:00.000Z" },
+  { label: "После полуночи 02:15 Ташкент (Интервал через полночь ×0.90)", iso: "2026-12-15T21:15:00.000Z" },
+  { label: "Суббота 14:00 Ташкент (Выходной день ×1.15)", iso: "2026-12-19T09:00:00.000Z" },
 ];
 
 function stateDotClass(state: ProviderStatus["state"], enabled: boolean): string {
@@ -84,14 +120,7 @@ function ProviderBreakerCard({
   );
 }
 
-/**
- * Dev-панель Фазы 2 («Геокодер»):
- * - состояние circuit breaker'ов Photon / Nominatim, кнопки force-open и reset;
- * - переключатель основного провайдера (флаг geo.primary_provider) и сброс кэша geo:* (SCAN + UNLINK);
- * - метрика качества поиска MRR по таблице geo.search_feedback;
- * - сравнение бок-о-бок: слева сырой JSON геокодера, справа нормализованный ответ нашего шлюза.
- */
-export function DevScreen() {
+function GeocoderTab() {
   const status = useDevGeoProviders();
   const forceOpen = useForceOpenGeoProvider();
   const resetBreaker = useResetGeoProvider();
@@ -138,20 +167,12 @@ export function DevScreen() {
   const norm = inspect.data?.normalized;
 
   return (
-    <RoleLayout screen="dev">
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>Геокодер и устойчивость шлюза (Фаза 2)</h2>
-          <div className="muted">
-            Проверка кэша H3, circuit breaker, деградации и антикоррупционного маппинга ответов
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <DevUserSelect />
-          <button type="button" className="btn" disabled={flushCache.isPending} onClick={handleFlushCache}>
-            🗑 Очистить кэш Redis (geo:*)
-          </button>
-        </div>
+    <>
+      <div className="row" style={{ flexWrap: "wrap", marginTop: "var(--space-3)" }}>
+        <div className="muted">Проверка кэша H3, circuit breaker, деградации и антикоррупционного маппинга</div>
+        <button type="button" className="btn" disabled={flushCache.isPending} onClick={handleFlushCache}>
+          🗑 Очистить кэш Redis (geo:*)
+        </button>
       </div>
 
       <h3 className="section-title">Провайдеры, Circuit Breaker и качество поиска (MRR)</h3>
@@ -201,7 +222,7 @@ export function DevScreen() {
         <div className="inspector-controls">
           <input
             className="input"
-            placeholder="Поисковый запрос (например, Амира Темура 4 или Навои)"
+            placeholder="Поисковый запрос (например, Амира Темура 4)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -305,6 +326,414 @@ export function DevScreen() {
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+/** Генерирует N детерминированных точек «водителей» вокруг центра Ташкента для песочницы матрицы /table. */
+function generateTashkentDrivers(count: number): LatLon[] {
+  const out: LatLon[] = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const radiusDeg = 0.012 + (i % 5) * 0.008;
+    out.push({
+      lat: Math.round((41.3111 + Math.sin(angle) * radiusDeg) * 1e6) / 1e6,
+      lon: Math.round((69.2797 + Math.cos(angle) * radiusDeg * 1.25) * 1e6) / 1e6,
+    });
+  }
+  return out;
+}
+
+function RoutingAndMatrixTab() {
+  const health = useDevRoutingHealth();
+  const forceOpenOsrm = useForceOpenOsrm();
+  const resetOsrm = useResetOsrm();
+  const inspectRoute = useDevRouteInspect();
+  const runTable = useDevRoutingTable();
+
+  const [pickup, setPickup] = useState<LatLon>(ROUTE_PRESETS[0]?.pickup ?? { lat: 41.3111, lon: 69.2797 });
+  const [dropoff, setDropoff] = useState<LatLon>(ROUTE_PRESETS[0]?.dropoff ?? { lat: 41.3266, lon: 69.2367 });
+  const [approach, setApproach] = useState<ApproachMode>("curb");
+  const [alternatives, setAlternatives] = useState(true);
+  const [driverCount, setDriverCount] = useState(20);
+
+  function applyPreset(idx: number) {
+    const p = ROUTE_PRESETS[idx];
+    if (!p) return;
+    setPickup(p.pickup);
+    setDropoff(p.dropoff);
+  }
+
+  function swapAB() {
+    setPickup(dropoff);
+    setDropoff(pickup);
+  }
+
+  function handleInspectRoute(e: React.FormEvent) {
+    e.preventDefault();
+    inspectRoute.mutate({ pickup, dropoff, approach, alternatives });
+  }
+
+  function handleRunMatrix() {
+    const drivers = generateTashkentDrivers(driverCount);
+    runTable.mutate({
+      sources: drivers,
+      destinations: [{ lat: 41.3111, lon: 69.2797 }],
+      compareWithIndividualRoutes: true,
+    });
+  }
+
+  const h = health.data;
+  const rData = inspectRoute.data;
+  const primaryRoute = rData?.normalized.routes[0];
+  const mData = runTable.data;
+
+  return (
+    <>
+      <h3 className="section-title">Роутер OSRM 6.0 (алгоритм MLD, Ташкент)</h3>
+      <div className="card list">
+        {h ? (
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <div>
+              <div className="card__head">
+                <span className={`dot ${stateDotClass(h.state, true)}`} aria-hidden />
+                OSRM · версия графа <code className="mono">{h.graphVersion}</code> ·{" "}
+                <code className="mono">{h.state}</code>
+              </div>
+              <div className="muted mono">
+                {h.baseUrl} · p50: {h.p50Ms !== null ? `${h.p50Ms} мс` : "—"} · p95:{" "}
+                {h.p95Ms !== null ? `${h.p95Ms} мс` : "—"} · ошибок: {h.failures}
+              </div>
+              {h.lastError && <div className="muted">последняя ошибка: {h.lastError}</div>}
+            </div>
+            <div>
+              {h.state === "closed" ? (
+                <button type="button" className="btn" onClick={() => forceOpenOsrm.mutate(20_000)}>
+                  Сломать OSRM (20 с — тест approximate)
+                </button>
+              ) : (
+                <button type="button" className="btn btn--accent" onClick={() => resetOsrm.mutate()}>
+                  Восстановить OSRM (closed)
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="muted">Проверяю OSRM…</div>
+        )}
+      </div>
+
+      <h3 className="section-title">Инспектор маршрута: full vs simplified, curb vs unrestricted, манёвры steps</h3>
+      <form className="card list" onSubmit={handleInspectRoute}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {ROUTE_PRESETS.map((p, idx) => (
+            <button key={p.label} type="button" className="btn" onClick={() => applyPreset(idx)}>
+              {p.label}
+            </button>
+          ))}
+          <button type="button" className="btn" onClick={swapAB} title="Сравнить A→B и B→A на односторонних улицах">
+            ⇅ Поменять A ↔ B
+          </button>
+        </div>
+
+        <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start" }}>
+          <span className="mono muted">
+            A: {pickup.lat.toFixed(4)}, {pickup.lon.toFixed(4)} → B: {dropoff.lat.toFixed(4)}, {dropoff.lon.toFixed(4)}
+          </span>
+          <select
+            className="input"
+            style={{ maxWidth: 220 }}
+            value={approach}
+            onChange={(e) => setApproach(e.target.value as ApproachMode)}
+            aria-label="Сторона подъезда (approaches)"
+          >
+            <option value="curb">approaches = curb (у бордюра)</option>
+            <option value="unrestricted">approaches = unrestricted</option>
+          </select>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={alternatives} onChange={(e) => setAlternatives(e.target.checked)} />
+            alternatives=2
+          </label>
+          <button type="submit" className="btn btn--accent" disabled={inspectRoute.isPending}>
+            {inspectRoute.isPending ? "Строю…" : "Построить и разобрать"}
+          </button>
+        </div>
+
+        {rData && primaryRoute && (
+          <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start", gap: 8 }}>
+            <span className="pill-badge pill-badge--ok">
+              {formatDistanceKm(primaryRoute.distanceM)} · free-flow {formatDurationEta(primaryRoute.durationS)} · ETA{" "}
+              {formatDurationEta(primaryRoute.etaS)} (×{primaryRoute.etaFactor})
+            </span>
+            <span className="pill-badge mono">вершин full: {rData.fullVertexCount}</span>
+            <span className="pill-badge mono">вершин simplified: {rData.simplifiedVertexCount}</span>
+            <span className="pill-badge mono">
+              привязка A: {rData.normalized.snapped.pickup.distanceM} м · B:{" "}
+              {rData.normalized.snapped.dropoff.distanceM} м
+            </span>
+            <span className="pill-badge mono">маршрутов: {rData.normalized.routes.length}</span>
+          </div>
+        )}
+      </form>
+
+      {rData && primaryRoute && (
+        <div className="inspector-grid" style={{ marginTop: "var(--space-3)" }}>
+          <div className="card list">
+            <strong>Манёвры основного маршрута ({primaryRoute.steps?.length ?? 0} шагов)</strong>
+            <div className="list" style={{ maxHeight: 360, overflowY: "auto" }}>
+              {(primaryRoute.steps ?? [])
+                .map((s, i) => ({ ...s, stepNo: i + 1 }))
+                .map((s) => (
+                  <div key={`step-${s.stepNo}-${s.maneuverType}`} className="inspector-item">
+                    <span>
+                      <strong>{s.stepNo}.</strong> {s.instruction}
+                    </span>
+                    <span className="mono muted">
+                      {s.distanceM} м · {s.durationS} с
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+          <div className="card list">
+            <strong>Сырой JSON ответа OSRM (/route/v1/driving)</strong>
+            <pre className="json-pre mono">{JSON.stringify(rData.rawOsrm, null, 2)}</pre>
+          </div>
+        </div>
+      )}
+
+      <h3 className="section-title">Песочница матрицы времени (/table против N отдельных /route)</h3>
+      <div className="card list">
+        <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start" }}>
+          <span>Кандидатов-водителей вокруг сквера Амира Темура:</span>
+          {[5, 10, 20].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`btn ${driverCount === n ? "btn--accent" : ""}`}
+              onClick={() => setDriverCount(n)}
+            >
+              {n} водителей × 1 пассажир
+            </button>
+          ))}
+          <button type="button" className="btn btn--accent" disabled={runTable.isPending} onClick={handleRunMatrix}>
+            {runTable.isPending ? "Считаю матрицу…" : "Замерить /table vs N×/route"}
+          </button>
+        </div>
+
+        {mData && (
+          <>
+            <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start", gap: 10 }}>
+              <span className="pill-badge pill-badge--ok mono">1 вызов /table: {mData.tableTookMs} мс</span>
+              {mData.individualRoutesTookMs !== null && (
+                <span className="pill-badge mono">
+                  {mData.durationsS.length} вызовов /route: {mData.individualRoutesTookMs} мс (медленнее в{" "}
+                  {(mData.individualRoutesTookMs / Math.max(1, mData.tableTookMs)).toFixed(1)}× раза)
+                </span>
+              )}
+            </div>
+
+            <div className="matrix-grid">
+              {mData.durationsS
+                .map((row, i) => ({
+                  driverNo: i + 1,
+                  durS: row[0] ?? null,
+                  distM: mData.distancesM[i]?.[0] ?? null,
+                  routeDurS: mData.individualDurationsS?.[i] ?? null,
+                }))
+                .map((cell) => {
+                  const heat =
+                    cell.durS === null ? "bad" : cell.durS <= 240 ? "fast" : cell.durS <= 480 ? "mid" : "slow";
+                  return (
+                    <div key={`drv-${cell.driverNo}`} className={`matrix-cell matrix-cell--${heat}`}>
+                      <strong>Водитель #{cell.driverNo}</strong>
+                      <div className="mono">
+                        {cell.durS !== null ? `${cell.durS} с (~${Math.round(cell.durS / 60)} мин)` : "нет пути"}
+                      </div>
+                      <div className="muted mono" style={{ fontSize: 11 }}>
+                        {cell.distM !== null ? formatDistanceKm(cell.distM) : "—"}
+                        {cell.routeDurS !== null && cell.durS !== null
+                          ? ` · Δroute ${Math.abs(cell.durS - cell.routeDurS)} с`
+                          : ""}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function PricingSimulatorTab() {
+  const simulate = useDevSimulatePricing();
+  const [distanceM, setDistanceM] = useState(8_400);
+  const [durationS, setDurationS] = useState(900);
+  const [timePresetIdx, setTimePresetIdx] = useState(0);
+  const [airportDropoff, setAirportDropoff] = useState(false);
+  const [suburban, setSuburban] = useState(false);
+
+  function handleSimulate(e: React.FormEvent) {
+    e.preventDefault();
+    const preset = TIME_PRESETS[timePresetIdx] ?? TIME_PRESETS[0];
+    simulate.mutate({
+      distanceM,
+      durationS,
+      at: preset?.iso ?? new Date().toISOString(),
+      pickup: { lat: 41.3111, lon: 69.2797 },
+      dropoff: airportDropoff ? { lat: 41.2579, lon: 69.2812 } : { lat: 41.3266, lon: 69.2367 },
+      dropoffOutsideServiceArea: suburban,
+    });
+  }
+
+  const res = simulate.data;
+
+  return (
+    <>
+      <h3 className="section-title">Симулятор тарифов и часов пик (Asia/Tashkent, тийины → сумы)</h3>
+      <form className="card list" onSubmit={handleSimulate}>
+        <div className="grid">
+          <label className="list" style={{ gap: 4 }}>
+            <span className="muted">Момент времени (проверка часа пик и ночи через полночь)</span>
+            <select className="input" value={timePresetIdx} onChange={(e) => setTimePresetIdx(Number(e.target.value))}>
+              {TIME_PRESETS.map((t, idx) => (
+                <option key={t.iso} value={idx}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="list" style={{ gap: 4 }}>
+            <span className="muted">Дистанция маршрута, метры</span>
+            <input
+              type="number"
+              className="input"
+              min={100}
+              max={150000}
+              step={100}
+              value={distanceM}
+              onChange={(e) => setDistanceM(Number(e.target.value))}
+            />
+          </label>
+
+          <label className="list" style={{ gap: 4 }}>
+            <span className="muted">Свободное время OSRM (free-flow), секунды</span>
+            <input
+              type="number"
+              className="input"
+              min={60}
+              max={14400}
+              step={30}
+              value={durationS}
+              onChange={(e) => setDurationS(Number(e.target.value))}
+            />
+          </label>
+        </div>
+
+        <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start", gap: 16 }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={airportDropoff} onChange={(e) => setAirportDropoff(e.target.checked)} />
+            Назначение в Аэропорт Ташкент (+5 000 сум)
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={suburban} onChange={(e) => setSuburban(e.target.checked)} />
+            Выезд за границу зоны города (+25% к пробегу)
+          </label>
+          <button type="submit" className="btn btn--accent" disabled={simulate.isPending}>
+            {simulate.isPending ? "Считаю…" : "Рассчитать тарифы"}
+          </button>
+        </div>
+      </form>
+
+      {res && (
+        <div className="list" style={{ marginTop: "var(--space-3)" }}>
+          <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-start", gap: 8 }}>
+            <span className="pill-badge mono">
+              локальное время ({res.timezone}): {res.localTime}
+            </span>
+            <span className="pill-badge pill-badge--ok mono">
+              etaFactor: ×{res.etaFactor} {res.etaLabel ? `(${res.etaLabel})` : "(обычный)"}
+            </span>
+            <span className="pill-badge mono">
+              итоговый ETA: {res.etaS} с (~{formatDurationEta(res.etaS)})
+            </span>
+          </div>
+
+          <div className="grid">
+            {res.options.map((opt) => (
+              <div key={opt.vehicleClass} className="card list">
+                <div className="row">
+                  <strong>
+                    {opt.title} <span className="muted mono">(v{opt.tariffVersion})</span>
+                  </strong>
+                  <strong className="mono">{formatMoneyMinor(opt.priceMinor, opt.currency)}</strong>
+                </div>
+                <div className="breakdown-table">
+                  {opt.breakdown.lines.map((l) => (
+                    <div key={`${l.code}-${l.label}`} className="breakdown-row">
+                      <span className="muted">{l.label}</span>
+                      <span className="mono">{formatMoneyMinor(l.amountMinor, opt.currency, { signed: true })}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function DevScreen() {
+  const [tab, setTab] = useState<DevTab>("routing");
+
+  return (
+    <RoleLayout screen="dev">
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <div>
+          <h2 style={{ margin: 0 }}>Инженерная Dev-панель</h2>
+          <div className="muted">Инспекторы геокодера (Фаза 2), дорожного графа OSRM и калькулятора цены (Фаза 3)</div>
+        </div>
+        <DevUserSelect />
+      </div>
+
+      <div className="dev-tabs" role="tablist" aria-label="Разделы Dev-панели">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "routing"}
+          className={`btn ${tab === "routing" ? "btn--accent" : ""}`}
+          onClick={() => setTab("routing")}
+        >
+          🛣 Маршруты OSRM и Матрица /table (Фаза 3)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "pricing"}
+          className={`btn ${tab === "pricing" ? "btn--accent" : ""}`}
+          onClick={() => setTab("pricing")}
+        >
+          💰 Симулятор цены и Час пик (Фаза 3)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "geo"}
+          className={`btn ${tab === "geo" ? "btn--accent" : ""}`}
+          onClick={() => setTab("geo")}
+        >
+          🔎 Геокодер Photon (Фаза 2)
+        </button>
+      </div>
+
+      {tab === "routing" && <RoutingAndMatrixTab />}
+      {tab === "pricing" && <PricingSimulatorTab />}
+      {tab === "geo" && <GeocoderTab />}
     </RoleLayout>
   );
 }

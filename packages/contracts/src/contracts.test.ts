@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   AutocompleteQuery,
+  CreateQuotesBody,
   ErrorEnvelope,
+  FareBreakdown,
   FeatureFlagKey,
   HealthReady,
   LatLon,
   MetaResponse,
+  RouteRequestBody,
   SavedPlaceCreate,
   SearchFeedbackBody,
 } from "./index";
@@ -104,5 +107,57 @@ describe("Контракты геокодинга и мест (Фаза 2)", () 
     expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: null }).success).toBe(true);
     expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: 1 }).success).toBe(true);
     expect(SearchFeedbackBody.safeParse({ ...base, selectedRank: 0 }).success).toBe(false);
+  });
+});
+
+describe("Контракты маршрутизации и расчёта цены (Фаза 3)", () => {
+  it("CreateQuotesBody: подставляет routeId='r0' по умолчанию и не принимает поля цены от клиента", () => {
+    const parsed = CreateQuotesBody.safeParse({
+      pickup: { lat: 41.3111, lon: 69.2797, title: "Сквер Амира Темура" },
+      dropoff: { lat: 41.3266, lon: 69.2367, title: "Базар Чорсу" },
+      priceMinor: 100,
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.routeId).toBe("r0");
+      expect("priceMinor" in parsed.data).toBe(false);
+    }
+    expect(
+      CreateQuotesBody.safeParse({
+        pickup: { lat: 41.3111, lon: 69.2797 },
+        dropoff: { lat: 41.3266, lon: 69.2367 },
+        routeId: "hack",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("RouteRequestBody: по умолчанию выбирает curb, alternatives=true, steps=false", () => {
+    const parsed = RouteRequestBody.parse({
+      pickup: { lat: 41.3111, lon: 69.2797 },
+      dropoff: { lat: 41.3266, lon: 69.2367 },
+    });
+    expect(parsed.approach).toBe("curb");
+    expect(parsed.alternatives).toBe(true);
+    expect(parsed.steps).toBe(false);
+  });
+
+  it("FareBreakdown: разрешает отрицательное округление ROUNDING, но требует целых чисел и неотрицательного totalMinor", () => {
+    const ok = FareBreakdown.safeParse({
+      lines: [
+        { code: "BASE", label: "Посадка", amountMinor: 800_000 },
+        { code: "ROUNDING", label: "Округление", amountMinor: -50_000 },
+      ],
+      minFareApplied: false,
+      totalMinor: 750_000,
+    });
+    expect(ok.success).toBe(true);
+
+    expect(
+      FareBreakdown.safeParse({
+        lines: [{ code: "BASE", label: "Посадка", amountMinor: 12.5 }],
+        minFareApplied: false,
+        totalMinor: 12.5,
+      }).success,
+    ).toBe(false);
   });
 });

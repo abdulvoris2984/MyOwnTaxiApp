@@ -25,5 +25,8 @@
     "postgres": "^4.1.1",
     "uuid": "^14.0.3",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }

@@ -48,9 +48,15 @@ type TripDraftState = {
   dropoff: DraftPoint | null;
   activeField: ActiveAddressField | null;
   mode: PassengerUiMode;
+  /** ID выбранной альтернативы маршрута ("r0", "r1" …) */
+  selectedRouteId: string;
+  /** Выбранный класс автомобиля ("econom", "comfort", "business", "xl") */
+  selectedClass: string;
   setPickup: (point: DraftPoint | null) => void;
   setDropoff: (point: DraftPoint | null) => void;
   swapPoints: () => void;
+  setSelectedRouteId: (routeId: string) => void;
+  setSelectedClass: (vehicleClass: string) => void;
   openSearch: (field: ActiveAddressField) => void;
   openPin: (field: ActiveAddressField) => void;
   openPlacesManager: () => void;
@@ -62,17 +68,21 @@ export const useTripDraftStore = create<TripDraftState>((set, get) => ({
   dropoff: null,
   activeField: null,
   mode: "idle",
+  selectedRouteId: "r0",
+  selectedClass: "econom",
   setPickup: (pickup) => {
     if (pickup?.inServiceArea) {
       writeStorage(LAST_PICKUP_STORAGE_KEY, JSON.stringify(pickup));
     }
-    set({ pickup });
+    set({ pickup, selectedRouteId: "r0" });
   },
-  setDropoff: (dropoff) => set({ dropoff }),
+  setDropoff: (dropoff) => set({ dropoff, selectedRouteId: "r0" }),
   swapPoints: () => {
     const { pickup, dropoff } = get();
-    set({ pickup: dropoff, dropoff: pickup });
+    set({ pickup: dropoff, dropoff: pickup, selectedRouteId: "r0" });
   },
+  setSelectedRouteId: (selectedRouteId) => set({ selectedRouteId }),
+  setSelectedClass: (selectedClass) => set({ selectedClass }),
   openSearch: (activeField) => set({ activeField, mode: "search" }),
   openPin: (activeField) => set({ activeField, mode: "pin" }),
   openPlacesManager: () => set({ mode: "places" }),

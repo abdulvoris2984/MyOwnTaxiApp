@@ -1,6 +1,8 @@
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 import type { GeocodingGateway } from "./modules/geo";
+import type { PricingService } from "./modules/pricing";
+import type { RoutingService } from "./modules/routing";
 import type { Clock } from "./platform/clock";
 import type { Config } from "./platform/config";
 import type { Sql } from "./platform/db";
@@ -21,4 +23,6 @@ export type AppDeps = {
   version: string;
   startedAt: Date;
   geocoding?: GeocodingGateway;
+  routing?: RoutingService;
+  pricing?: PricingService;
 };

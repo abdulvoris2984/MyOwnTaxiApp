@@ -1,9 +1,17 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AutocompleteResponse,
+  CreateQuotesResponse,
   DevCacheFlushResponse,
   DevGeoInspectResponse,
   DevGeoProvidersResponse,
+  type DevRouteInspectBody,
+  DevRouteInspectResponse,
+  DevRoutingHealthResponse,
+  type DevSimulatePricingBody,
+  DevSimulatePricingResponse,
+  type DevTableRequestBody,
+  DevTableResponse,
   DevUserList,
   FeatureFlag,
   FeatureFlagList,
@@ -17,6 +25,7 @@ import {
   MapConfig,
   MetaResponse,
   type PlaceRole,
+  PublicTariffList,
   RecentPlace,
   RecentPlaceList,
   type RecentPlaceUpsert,
@@ -362,5 +371,133 @@ export const useDevGeoInspect = () =>
         schema: DevGeoInspectResponse,
       });
     },
+    onError: toastError,
+  });
+
+// --- Фаза 3: Маршруты, тарифы, котировки (quotes) и матрица /table ---
+
+export function usePublicTariffs(serviceArea?: string) {
+  const qs = serviceArea ? `?serviceArea=${encodeURIComponent(serviceArea)}` : "";
+  return useQuery({
+    queryKey: ["pricing", "tariffs", serviceArea ?? "default"],
+    queryFn: () => apiRequest(`/api/v1/pricing/tariffs${qs}`, { schema: PublicTariffList }),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useQuotesQuery(params: {
+  pickup: { lat: number; lon: number; title?: string | null } | null;
+  dropoff: { lat: number; lon: number; title?: string | null } | null;
+  routeId: string;
+  enabled: boolean;
+  refreshEpoch?: number;
+}) {
+  const devUserId = useAppStore((s) => s.devUserId);
+  const pKey = params.pickup ? `${params.pickup.lat.toFixed(5)},${params.pickup.lon.toFixed(5)}` : null;
+  const dKey = params.dropoff ? `${params.dropoff.lat.toFixed(5)},${params.dropoff.lon.toFixed(5)}` : null;
+
+  return useQuery({
+    queryKey: ["pricing", "quotes", devUserId, pKey, dKey, params.routeId, params.refreshEpoch ?? 0],
+    enabled: Boolean(params.enabled && params.pickup && params.dropoff),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: retryOnRateLimit,
+    retryDelay: rateLimitDelay,
+    queryFn: ({ signal }) => {
+      if (!params.pickup || !params.dropoff) throw new Error("Точки не выбраны");
+      return apiRequest("/api/v1/pricing/quotes", {
+        method: "POST",
+        body: {
+          pickup: {
+            lat: params.pickup.lat,
+            lon: params.pickup.lon,
+            title: params.pickup.title ?? null,
+          },
+          dropoff: {
+            lat: params.dropoff.lat,
+            lon: params.dropoff.lon,
+            title: params.dropoff.title ?? null,
+          },
+          routeId: params.routeId,
+        },
+        schema: CreateQuotesResponse,
+        signal,
+      });
+    },
+  });
+}
+
+export const useDevRoutingHealth = () =>
+  useQuery({
+    queryKey: ["dev", "routing-health"],
+    queryFn: () => apiRequest("/api/v1/dev/routing/health", { schema: DevRoutingHealthResponse }),
+    refetchInterval: 3_000,
+    retry: false,
+  });
+
+export const useForceOpenOsrm = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (durationMs?: number) =>
+      apiRequest("/api/v1/dev/routing/force-open", {
+        method: "POST",
+        body: { durationMs: durationMs ?? 20_000 },
+        schema: DevRoutingHealthResponse,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["dev", "routing-health"] });
+      qc.invalidateQueries({ queryKey: ["pricing", "quotes"] });
+    },
+    onError: toastError,
+  });
+};
+
+export const useResetOsrm = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest("/api/v1/dev/routing/reset", {
+        method: "POST",
+        schema: DevRoutingHealthResponse,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["dev", "routing-health"] });
+      qc.invalidateQueries({ queryKey: ["pricing", "quotes"] });
+    },
+    onError: toastError,
+  });
+};
+
+export const useDevRouteInspect = () =>
+  useMutation({
+    mutationFn: (body: ReturnType<typeof DevRouteInspectBody.parse>) =>
+      apiRequest("/api/v1/dev/routing/inspect", {
+        method: "POST",
+        body,
+        schema: DevRouteInspectResponse,
+      }),
+    onError: toastError,
+  });
+
+export const useDevRoutingTable = () =>
+  useMutation({
+    mutationFn: (body: DevTableRequestBody) =>
+      apiRequest("/api/v1/dev/routing/table", {
+        method: "POST",
+        body,
+        schema: DevTableResponse,
+        timeoutMs: 10_000,
+      }),
+    onError: toastError,
+  });
+
+export const useDevSimulatePricing = () =>
+  useMutation({
+    mutationFn: (body: DevSimulatePricingBody) =>
+      apiRequest("/api/v1/dev/pricing/simulate", {
+        method: "POST",
+        body,
+        schema: DevSimulatePricingResponse,
+      }),
     onError: toastError,
   });

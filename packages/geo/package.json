@@ -13,5 +13,9 @@
   },
   "dependencies": {
     "h3-js": "^4.5.0"
+  },
+  "devDependencies": {
+    "@mapbox/polyline": "^1.2.1",
+    "@types/mapbox__polyline": "^1.0.5"
   }
 }

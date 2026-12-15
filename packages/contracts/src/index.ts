@@ -5,3 +5,5 @@ export * from "./geocoding";
 export * from "./health";
 export * from "./identity";
 export * from "./meta";
+export * from "./pricing";
+export * from "./routing";

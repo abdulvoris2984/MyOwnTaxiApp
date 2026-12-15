@@ -10,6 +10,8 @@ import { registerGeoRoutes } from "./modules/geo/routes";
 import { registerHealthRoutes } from "./modules/health/routes";
 import { registerDevAuth } from "./modules/identity";
 import { registerMetaRoutes } from "./modules/meta/routes";
+import { PricingService, registerPricingRoutes } from "./modules/pricing";
+import { RoutingService, registerRoutingRoutes } from "./modules/routing";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
 import { registerRequestContext } from "./platform/request-context";
@@ -22,7 +24,9 @@ export async function buildApp(deps: AppDeps) {
   const app = createHttpApp(deps.log);
   const isProduction = deps.config.appEnv === "production";
   const geocoding = deps.geocoding ?? new GeocodingGateway(deps);
-  const fullDeps: AppDeps = { ...deps, geocoding };
+  const routing = deps.routing ?? new RoutingService(deps);
+  const pricing = deps.pricing ?? new PricingService(deps, routing);
+  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing };
 
   registerRequestContext(app);
   registerErrorHandling(app);
@@ -51,7 +55,9 @@ export async function buildApp(deps: AppDeps) {
   registerHealthRoutes(app, fullDeps);
   registerMetaRoutes(app, fullDeps);
   registerGeoRoutes(app, fullDeps, geocoding);
-  if (!isProduction) registerDevRoutes(app, fullDeps, geocoding);
+  registerRoutingRoutes(app, fullDeps, routing, () => pricing.resolveCurrentEtaContext());
+  registerPricingRoutes(app, fullDeps, pricing);
+  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing });
 
   return app;
 }

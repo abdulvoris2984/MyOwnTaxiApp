@@ -454,3 +454,201 @@
   max-height: 420px;
   overflow: auto;
 }
+
+/* --- Фаза 3: Карточки тарифов, альтернативы маршрута, детализация цены и матрица /table --- */
+
+.alt-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.alt-pill {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+.alt-pill--active {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-surface));
+}
+
+.tariff-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(112px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.tariff-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-border);
+  background: var(--color-surface-2);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.tariff-card--selected {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface));
+}
+
+.tariff-card__select {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+}
+
+.tariff-card__top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tariff-card__icon {
+  font-size: 18px;
+}
+
+.tariff-card__title {
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.tariff-card__price {
+  font-size: var(--text-sm);
+  font-weight: 800;
+}
+
+.tariff-card__info {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  padding: 4px 8px;
+  text-align: center;
+}
+
+.tariff-card__info:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.order-cta {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: var(--text-sm);
+}
+
+.order-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Модальное окно детализации цены (breakdown) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgb(0 0 0 / 0.52);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-3);
+}
+
+.modal-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86dvh;
+  overflow-y: auto;
+}
+
+.breakdown-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.breakdown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.breakdown-row--total {
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-border);
+  font-size: var(--text-md);
+}
+
+.tariff-rules {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  font-size: var(--text-sm);
+}
+
+/* Вкладки и тепловая матрица /table на /dev */
+.dev-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+
+.matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.matrix-cell {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+}
+
+.matrix-cell--fast {
+  background: color-mix(in srgb, var(--color-success) 16%, var(--color-surface));
+  border-left: 4px solid var(--color-success);
+}
+
+.matrix-cell--mid {
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
+  border-left: 4px solid var(--color-accent);
+}
+
+.matrix-cell--slow {
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-surface));
+  border-left: 4px solid var(--color-warning);
+}
+
+.matrix-cell--bad {
+  background: color-mix(in srgb, var(--color-danger) 16%, var(--color-surface));
+  border-left: 4px solid var(--color-danger);
+}
