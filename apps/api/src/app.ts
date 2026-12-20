@@ -24,6 +24,7 @@ import { registerMetaRoutes } from "./modules/meta/routes";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
+import { registerTrackingRoutes, TrackingService } from "./modules/tracking";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
 import { registerRequestContext } from "./platform/request-context";
@@ -43,7 +44,12 @@ export async function buildApp(deps: AppDeps) {
   const auth = deps.auth ?? new AuthService({ ...deps, jwtKeys, sms });
   const drivers = deps.drivers ?? new DriversService(deps, new LocalFileStorage(deps.config.uploadsDir));
   const realtime = deps.realtime ?? new RealtimeService(deps, auth, drivers);
-  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers, realtime };
+  const tracking = deps.tracking ?? new TrackingService(deps, drivers, routing);
+  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers, realtime, tracking };
+
+  // Интеграция Фазы 6: карточки тарифов показывают ETA ближайшей машины, а WS принимает GPS и подписки карты
+  pricing.setNearestEtaLookup((lat, lon, vehicleClass) => tracking.getNearestEtaForPickup(lat, lon, vehicleClass));
+  tracking.attachToRealtime(realtime);
 
   // Интеграция Фаз 4 и 5: отзыв сессии → мгновенное отключение WS-вкладок на всех инстансах
   auth.setOnSessionsRevoked(async (sessionIds, reason) => {
@@ -93,6 +99,7 @@ export async function buildApp(deps: AppDeps) {
     await realtime.attach(app.server);
   });
   app.addHook("onClose", async () => {
+    await tracking.stop();
     await realtime.gracefulShutdown();
   });
 
@@ -138,7 +145,8 @@ export async function buildApp(deps: AppDeps) {
   registerDriverRoutes(app, fullDeps, drivers);
   await registerAdminRoutes(app, fullDeps, drivers);
   registerRealtimeRoutes(app, fullDeps, realtime);
-  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime });
+  registerTrackingRoutes(app, fullDeps, tracking);
+  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking });
 
   return app;
 }

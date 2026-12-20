@@ -50,13 +50,20 @@ function matchZoneSurcharges(
   return matched;
 }
 
+export type NearestEtaLookup = (lat: number, lon: number, vehicleClass: string) => Promise<number | null>;
+
 export class PricingService {
   private readonly deps: Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log">;
   private readonly routing: RoutingService;
+  private nearestEtaLookup?: NearestEtaLookup;
 
   constructor(deps: Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log">, routing: RoutingService) {
     this.deps = deps;
     this.routing = routing;
+  }
+
+  setNearestEtaLookup(fn: NearestEtaLookup): void {
+    this.nearestEtaLookup = fn;
   }
 
   private async resolveArea(requestedCode?: string): Promise<ServiceAreaFeature> {
@@ -222,6 +229,10 @@ export class PricingService {
         expiresAt,
       });
 
+      const etaToPickupS = this.nearestEtaLookup
+        ? await this.nearestEtaLookup(body.pickup.lat, body.pickup.lon, tariff.vehicleClass).catch(() => null)
+        : null;
+
       options.push({
         vehicleClass: tariff.vehicleClass,
         title: tariff.title,
@@ -233,6 +244,7 @@ export class PricingService {
         currency: tariff.currency,
         orderable,
         approximate: routeRes.approximate,
+        etaToPickupS,
         breakdown: calc.breakdown,
       });
     }

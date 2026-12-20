@@ -25,6 +25,7 @@ type RealtimeContextValue = {
     payload?: Record<string, unknown>,
     opts?: { timeoutMs?: number; maxAttempts?: number },
   ) => Promise<TResult>;
+  emitVolatile: (type: string, payload: Record<string, unknown>) => void;
   syncClock: () => Promise<{ rttMs: number; offsetMs: number } | null>;
   forceDisconnect: () => void;
   enableAirplaneMode: (seconds: number) => void;
@@ -148,6 +149,12 @@ export function RealtimeProvider({ screen, children }: { screen: string; childre
     },
     [],
   );
+
+  const emitVolatile = useCallback((type: string, payload: Record<string, unknown>) => {
+    const socket = socketRef.current;
+    if (!socket?.connected) return;
+    socket.volatile.emit(type, payload);
+  }, []);
 
   const syncClock = useCallback(async (): Promise<{ rttMs: number; offsetMs: number } | null> => {
     const socket = socketRef.current;
@@ -430,12 +437,22 @@ export function RealtimeProvider({ screen, children }: { screen: string; childre
       namespace,
       subscribe,
       sendCommand,
+      emitVolatile,
       syncClock,
       forceDisconnect,
       enableAirplaneMode,
       corruptTokenAndReconnect,
     }),
-    [namespace, subscribe, sendCommand, syncClock, forceDisconnect, enableAirplaneMode, corruptTokenAndReconnect],
+    [
+      namespace,
+      subscribe,
+      sendCommand,
+      emitVolatile,
+      syncClock,
+      forceDisconnect,
+      enableAirplaneMode,
+      corruptTokenAndReconnect,
+    ],
   );
 
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;

@@ -76,6 +76,30 @@ type OsrmTablePayload = {
   distances?: Array<Array<number | null>>;
 };
 
+type OsrmMatchPayload = {
+  code?: string;
+  message?: string;
+  matchings?: Array<{
+    confidence: number;
+    distance: number;
+    duration: number;
+    geometry: string;
+  }>;
+  tracepoints?: Array<{ location: [number, number] } | null>;
+};
+
+export type MatchTrackPoint = {
+  lat: number;
+  lon: number;
+  timestampS: number;
+  radiusM?: number;
+};
+
+export type RawOsrmMatchResult = {
+  segments: Array<{ polyline6: string; confidence: number; distanceM: number; durationS: number }>;
+  unmatchedCount: number;
+};
+
 export type RawSnappedPoint = {
   location: LatLon;
   distanceM: number;
@@ -338,5 +362,54 @@ export class OsrmClient implements RoutingProvider {
       durationsS: (data.durations ?? []).map((row) => row.map((v) => (v === null ? null : Math.round(v)))),
       distancesM: (data.distances ?? []).map((row) => row.map((v) => (v === null ? null : Math.round(v)))),
     };
+  }
+
+  /**
+   * Map matching трека к дорожному графу (HMM + алгоритм Витерби в OSRM `/match`).
+   * Длинные треки (> 80 точек) автоматически режутся на перекрывающиеся окна.
+   */
+  async match(points: readonly MatchTrackPoint[]): Promise<RawOsrmMatchResult> {
+    if (points.length < 2) return { segments: [], unmatchedCount: 0 };
+    const WINDOW = 80;
+    const segments: RawOsrmMatchResult["segments"] = [];
+    let unmatchedCount = 0;
+
+    for (let start = 0; start < points.length; start += WINDOW - 5) {
+      const slice = points.slice(start, start + WINDOW);
+      if (slice.length < 2) break;
+
+      const coords = slice.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(";");
+      const timestamps = slice.map((p) => String(Math.round(p.timestampS))).join(";");
+      const radiuses = slice.map((p) => String(Math.max(5, Math.min(50, Math.round(p.radiusM ?? 15))))).join(";");
+
+      const url = new URL(`${this.baseUrl}/match/v1/driving/${coords}`);
+      url.searchParams.set("timestamps", timestamps);
+      url.searchParams.set("radiuses", radiuses);
+      url.searchParams.set("gaps", "split");
+      url.searchParams.set("tidy", "true");
+      url.searchParams.set("overview", "full");
+      url.searchParams.set("geometries", "polyline6");
+      url.searchParams.set("annotations", "distance");
+
+      try {
+        const data = await this.fetchOsrmJson<OsrmMatchPayload>(url, Math.round(this.timeoutMs * 2));
+        for (const m of data.matchings ?? []) {
+          segments.push({
+            polyline6: m.geometry,
+            confidence: Math.round(m.confidence * 1000) / 1000,
+            distanceM: Math.round(m.distance),
+            durationS: Math.round(m.duration),
+          });
+        }
+        for (const tp of data.tracepoints ?? []) {
+          if (tp === null) unmatchedCount += 1;
+        }
+      } catch {
+        // Неудачное окно map matching не роняет отдачу сырого/отфильтрованного трека
+      }
+      if (start + WINDOW >= points.length) break;
+    }
+
+    return { segments, unmatchedCount };
   }
 }

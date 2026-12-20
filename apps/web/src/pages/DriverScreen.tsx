@@ -1,5 +1,17 @@
+import { RouteResponse } from "@taxi/contracts";
+import { RouteFollower } from "@taxi/sim-core";
+import { useEffect, useRef, useState } from "react";
+import { apiRequest } from "../api/client";
 import { useServiceAreas } from "../api/hooks";
 import { useDriverProfile } from "../api/identity";
+import {
+  useDriverState,
+  useEndShift,
+  usePauseShift,
+  useResumeShift,
+  useStartShift,
+  useTakeoverShift,
+} from "../api/tracking";
 import { RoleLayout } from "../components/RoleLayout";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
@@ -7,31 +19,235 @@ import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
 import { MapControls } from "../map/MapControls";
 import { GeoBanner, GeolocationWatcher, MapScreen } from "../map/MapScreen";
 import { findZone } from "../map/zone";
+import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeProvider";
 import { useMapStore } from "../stores/map";
+import { useToasts } from "../stores/toasts";
+
+const DRIVER_STATUS_LABELS: Record<string, string> = {
+  offline: "Не на линии",
+  online: "На линии · жду заказ",
+  paused: "Перерыв",
+  stale: "Протух (нет GPS > 30 с)",
+  offered: "Входящий оффер",
+  assigned: "Еду к пассажиру",
+  on_trip: "В поездке",
+};
 
 function DriverSheet() {
   const areas = useServiceAreas().data?.features ?? [];
   const loc = useMapStore((s) => s.myLocation);
+  const setManualLocation = useMapStore((s) => s.setManualLocation);
   const zone = loc ? findZone(areas, loc.lat, loc.lon) : undefined;
   const vehicle = useDriverProfile().data?.vehicles.find((v) => v.isCurrent);
+
+  const stateQuery = useDriverState(true);
+  const startShift = useStartShift();
+  const pauseShift = usePauseShift();
+  const resumeShift = useResumeShift();
+  const endShift = useEndShift();
+  const takeover = useTakeoverShift();
+  const rt = useRealtime();
+  const pushToast = useToasts((s) => s.push);
+
+  const [manualDriving, setManualDriving] = useState(false);
+  const [sentCount, setSentCount] = useState(0);
+  const seqRef = useRef(1);
+  const followerRef = useRef<RouteFollower | null>(null);
+
+  const dState = stateQuery.data;
+  const status = dState?.status ?? "offline";
+  const isOnline = status === "online" || status === "paused" || status === "stale";
+
+  useRealtimeEvent("driver.status.changed", () => {
+    void stateQuery.refetch();
+  });
+
+  useRealtimeEvent("driver.device.replaced", () => {
+    setManualDriving(false);
+    pushToast({ kind: "error", title: "Смена перехвачена на другое устройство" });
+    void stateQuery.refetch();
+  });
+
+  useEffect(() => {
+    if (!isOnline || !dState?.deviceSessionId || !rt) return;
+    const intervalMs = manualDriving ? 1_500 : dState.sendIntervalMs;
+
+    const timer = window.setInterval(() => {
+      let point = useMapStore.getState().myLocation;
+      let speedMps = 0;
+      let headingDeg = 0;
+
+      if (manualDriving && followerRef.current) {
+        const next = followerRef.current.advance(1.5, 11.5);
+        setManualLocation(next.lat, next.lon, 8);
+        point = { lat: next.lat, lon: next.lon, accuracyM: 8, source: "manual", ts: Date.now() };
+        speedMps = next.speedMps;
+        headingDeg = next.bearingDeg;
+        if (next.done) {
+          followerRef.current = null;
+          setManualDriving(false);
+        }
+      }
+
+      if (!point) return;
+      seqRef.current += 1;
+      setSentCount((c) => c + 1);
+      rt.emitVolatile("driver.location.update", {
+        v: 1,
+        deviceSessionId: dState.deviceSessionId,
+        points: [
+          {
+            seq: seqRef.current,
+            lat: point.lat,
+            lon: point.lon,
+            accuracyM: point.accuracyM ?? 12,
+            speedMps,
+            headingDeg,
+            deviceTs: new Date().toISOString(),
+            source: manualDriving ? "manual" : "gps",
+          },
+        ],
+      });
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [isOnline, dState?.deviceSessionId, dState?.sendIntervalMs, manualDriving, rt, setManualLocation]);
+
+  function handleStartShift() {
+    const pos = loc ?? { lat: 41.3111, lon: 69.2797, accuracyM: 10 };
+    if (!loc) setManualLocation(pos.lat, pos.lon, pos.accuracyM);
+    startShift.mutate({
+      vehicleId: vehicle?.id,
+      location: {
+        lat: pos.lat,
+        lon: pos.lon,
+        accuracyM: pos.accuracyM ?? 10,
+        deviceTs: new Date().toISOString(),
+      },
+    });
+  }
+
+  async function handleStartManualDrive() {
+    if (manualDriving) {
+      setManualDriving(false);
+      followerRef.current = null;
+      return;
+    }
+    const start = loc ?? { lat: 41.3111, lon: 69.2797 };
+    const dest = Math.abs(start.lat - 41.3266) > 0.01 ? { lat: 41.3266, lon: 69.2367 } : { lat: 41.2995, lon: 69.2401 };
+    try {
+      const route = await apiRequest("/api/v1/routing/route", {
+        method: "POST",
+        body: { pickup: start, dropoff: dest, alternatives: false, steps: false, approach: "unrestricted" },
+        schema: RouteResponse,
+      });
+      const poly = route.routes[0]?.polyline6;
+      if (!poly) return;
+      followerRef.current = RouteFollower.fromPolyline6(poly);
+      setManualDriving(true);
+      pushToast({ kind: "info", title: "Ручное вождение по маршруту OSRM запущено" });
+    } catch (err) {
+      pushToast({ kind: "error", title: "Не удалось построить маршрут", detail: (err as Error).message });
+    }
+  }
+
   return (
     <div className="list">
       {vehicle && (
-        <div className="row">
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           <span>
             <span className="plate">{vehicle.plateDisplay}</span> {vehicle.make} {vehicle.model}
           </span>
-          <span className="badge badge--ok">профиль одобрен · {vehicle.vehicleClass}</span>
+          <span className={`badge ${status === "online" ? "badge--ok" : ""}`}>
+            {DRIVER_STATUS_LABELS[status] ?? status} · {vehicle.vehicleClass}
+          </span>
         </div>
       )}
-      <button type="button" className="btn btn--accent" disabled style={{ justifyContent: "center", padding: 14 }}>
-        Выйти на линию · Фаза 6
-      </button>
-      <div className="muted">
+
+      {status === "stale" && (
+        <div className="alert alert--warn">
+          Сервер не получал GPS больше 30 с — машина скрыта от пассажиров. Обновите позицию или включите ручное
+          вождение.
+        </div>
+      )}
+
+      {!isOnline ? (
+        <button
+          type="button"
+          className="btn btn--accent"
+          style={{ justifyContent: "center", padding: 14 }}
+          disabled={startShift.isPending}
+          onClick={handleStartShift}
+        >
+          {startShift.isPending ? "Выхожу на линию…" : "Выйти на линию"}
+        </button>
+      ) : (
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {status === "paused" ? (
+            <button
+              type="button"
+              className="btn btn--accent"
+              style={{ flex: 1 }}
+              disabled={resumeShift.isPending}
+              onClick={() => resumeShift.mutate()}
+            >
+              Продолжить
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              style={{ flex: 1 }}
+              disabled={pauseShift.isPending}
+              onClick={() => pauseShift.mutate()}
+            >
+              Перерыв
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            style={{ flex: 1 }}
+            disabled={endShift.isPending}
+            onClick={() => {
+              setManualDriving(false);
+              endShift.mutate();
+            }}
+          >
+            Уйти с линии
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={takeover.isPending}
+            onClick={() => takeover.mutate()}
+            title="Перехватить активную смену на эту вкладку"
+          >
+            Перехватить
+          </button>
+        </div>
+      )}
+
+      {isOnline && (
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          <button
+            type="button"
+            className={`btn ${manualDriving ? "btn--accent" : ""}`}
+            onClick={handleStartManualDrive}
+          >
+            {manualDriving ? "⏹ Остановить автопоездку (dev)" : "🚗 Поехать по маршруту OSRM (dev)"}
+          </button>
+          <span className="muted mono" style={{ fontSize: "var(--text-xs)" }}>
+            точек отправлено: {sentCount} · интервал {Math.round((dState?.sendIntervalMs ?? 3000) / 1000)} с
+          </span>
+        </div>
+      )}
+
+      <div className="muted" style={{ fontSize: "var(--text-xs)" }}>
         {!loc
-          ? "Позиция неизвестна — разреши геолокацию или Alt+клик по карте"
+          ? "Позиция неизвестна — разреши геолокацию, Alt+клик по карте или нажми «Выйти на линию» (центр Ташкента)"
           : zone
-            ? `Ты в зоне «${zone.properties.name}»`
+            ? `Зона «${zone.properties.name}» · ${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)}`
             : "Ты вне зоны обслуживания — заказов здесь не будет"}
       </div>
     </div>

@@ -9,6 +9,7 @@ import { SavedPlacesModal } from "../components/SavedPlacesModal";
 import { TariffCards } from "../components/TariffCards";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
+import { NearbyCarsLayer } from "../map/layers/NearbyCarsLayer";
 import { RouteLayer } from "../map/layers/RouteLayer";
 import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
 import { TripPointsLayer } from "../map/layers/TripPointsLayer";
@@ -326,6 +327,7 @@ export function PassengerScreen() {
         <GeolocationWatcher />
         <GpsPickupAutofill />
         <ServiceAreaLayer areas={areas} />
+        <NearbyCarsLayer />
         <RouteLayer
           route={activeQuotes?.route ?? null}
           approximate={isApprox}

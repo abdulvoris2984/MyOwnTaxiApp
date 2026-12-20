@@ -37,6 +37,15 @@
 | `rt:grace:deadlines` | ZSET `{ns}:{userId} → deadlineMs` | — (чистится уборщиком) | `modules/realtime/presence.ts` | ежесекундный уборщик grace-таймеров (45 с) | пользователь дольше останется в `rt:online:{ns}`, пока не переподключится или ключ не почистят |
 | `rt:cmd:{userId}:{commandId}` | String (`processing` / JSON `AckResponse`) | 30 с → 300 с | `modules/realtime/commands.ts` | идемпотентность WS-команд (`dev.echo`, `auth.refresh` и т. д.) | повторная отправка той же команды выполнится заново (как новая) |
 | `lock:sweeper:presence` | String (`{instanceId}:{ts}`) | 5 с (`SET NX PX`, снимается Lua) | `modules/realtime/presence.ts` | аренда лидерства уборщика присутствия среди всех инстансов API | аренда освободится сама через ≤ 5 с, работу подхватит другой инстанс |
+| `drv:state:{driverId}` | Hash `{status, area, vehicleClass, vehicleId, shiftId, deviceSessionId, lat, lon, accuracyM, speedMps, headingDeg, deviceTsMs, receivedAtMs, cellR9, lastSeq, startedAt}` | 24 ч (продлевается Lua) | `modules/tracking/tracking.service.ts` и `lua.ts` | конвейер GPS, `/driver/state`, `/drivers/nearby`, `/admin/drivers/live` | при следующей точке GPS состояние автоматически восстанавливается из открытой смены в `tracking.driver_shifts` (`state_restored`) |
+| `drv:device:{driverId}` | String (`deviceSessionId`) | 24 ч | `modules/tracking/tracking.service.ts` | проверка активного устройства смены (`DEVICE_NOT_ACTIVE`) | читается из `tracking.driver_shifts.device_session_id` при самовосстановлении |
+| `drv:geo:{area}:online` | GEO (ZSET) | — (удаляется при уходе с линии) | `modules/tracking/lua.ts` | `GET /api/v1/admin/drivers/live`, статистика | восстановится с ближайшими точками GPS от водителей |
+| `drv:geo:{area}:avail:{class}` | GEO (ZSET) | — (только свободные `online`) | `modules/tracking/lua.ts` | `GEOSEARCH` ближайших машин для пассажира и диспетчеризации (Фаза 8) | восстановится с ближайшими точками GPS |
+| `drv:cell:r9:{h3}` | Set (`driverId`) | — (атомарный перенос в Lua) | `modules/tracking/lua.ts` | подсчёт плотности по ячейкам и спроса/предложения (Фаза 11) | восстановится с ближайшими точками GPS |
+| `drv:last_seen:{area}` | ZSET `driverId → receivedAtMs` | — | `modules/tracking/lua.ts` | уборщик протухших (`stale` 30 с → `stale_timeout` 5 мин) | заполнится при следующей точке GPS |
+| `eta:nearby:{class}:{h3r8}` | String (JSON `{etaS, count}`) | 10 с | `modules/tracking/tracking.service.ts` | `GET /drivers/nearby`, `POST /pricing/quotes` (`etaToPickupS`) | следующий запрос пересчитает через `GEOSEARCH` + OSRM `/table` |
+| `idemp:shift:{driverId}:{key}` | String (JSON `StartShiftResponse`) | 300 с | `modules/tracking/tracking.service.ts` | идемпотентный `POST /api/v1/driver/shifts` | повтор откроет новую смену с закрытием старой как `recovered` |
+| `lock:job:sweeper:drivers` / `lock:job:partitions` | String (UUIDv7-токен) | 5 с / 60 с | `platform/jobs/lease.ts` | уборщик протухших водителей и обслуживание суточных партиций БД | аренда освободится по TTL |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

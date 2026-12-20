@@ -20,6 +20,7 @@ import {
   DevSimulatePricingResponse,
   DevTableRequestBody,
   DevTableResponse,
+  DevTrackingStatsResponse,
   DevUserList,
   FeatureFlag,
   FeatureFlagList,
@@ -46,6 +47,7 @@ import { requestContext, setRefreshCookie } from "../identity/http-helpers";
 import type { PricingService } from "../pricing";
 import type { RealtimeService } from "../realtime";
 import type { RoutingService } from "../routing";
+import type { TrackingService } from "../tracking";
 import { listFlags, upsertFlag } from "./flags.repository";
 
 /** Отладочные эндпоинты. Регистрируются только вне production (см. app.ts). */
@@ -58,9 +60,10 @@ export function registerDevRoutes(
     pricing: PricingService;
     drivers: DriversService;
     realtime: RealtimeService;
+    tracking: TrackingService;
   },
 ): void {
-  const { geocoding, routing, pricing, drivers, realtime } = services;
+  const { geocoding, routing, pricing, drivers, realtime, tracking } = services;
   const requireUser = createRequireUser(deps);
 
   app.get(
@@ -388,5 +391,41 @@ export function registerDevRoutes(
       realtime.setDevAckDelayMs(request.body.delayMs);
       return { delayMs: realtime.getDevAckDelayMs() };
     },
+  );
+
+  // --- Трекинг-инструменты (Фаза 6) ---
+
+  app.post(
+    "/api/v1/dev/tracking/sweep",
+    {
+      schema: {
+        tags: ["dev", "tracking"],
+        summary: "Немедленно запустить уборщика протухших водителей (stale / stale_timeout)",
+      },
+    },
+    async () => tracking.sweepStaleDrivers(),
+  );
+
+  app.get(
+    "/api/v1/dev/tracking/stats",
+    {
+      schema: {
+        tags: ["dev", "tracking"],
+        summary: "Живые метрики конвейера GPS (updates/s, отбраковки, Lua p95, буфер истории)",
+        response: { 200: DevTrackingStatsResponse },
+      },
+    },
+    async () => tracking.getStats(),
+  );
+
+  app.post(
+    "/api/v1/dev/tracking/partitions",
+    {
+      schema: {
+        tags: ["dev", "tracking"],
+        summary: "Запустить обслуживание суточных партиций tracking.location_points",
+      },
+    },
+    async () => tracking.maintainPartitions(),
   );
 }

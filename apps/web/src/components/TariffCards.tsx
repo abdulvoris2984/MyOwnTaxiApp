@@ -129,6 +129,11 @@ export function TariffCards({
                   </span>
                 </div>
                 <div className="tariff-card__title">{opt.title}</div>
+                {opt.etaToPickupS != null && (
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    подача ~{Math.max(1, Math.round(opt.etaToPickupS / 60))} мин
+                  </div>
+                )}
                 <div className="tariff-card__price mono">
                   {opt.approximate ? "≈ " : ""}
                   {formatMoneyMinor(opt.priceMinor, opt.currency)}

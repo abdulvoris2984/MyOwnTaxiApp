@@ -118,6 +118,29 @@ export class DriversService {
     return row ? { status: row.status, version: row.version } : null;
   }
 
+  /** Проверка допуска водителя к выходу на линию для модуля tracking (ADR 0001). */
+  async getShiftEligibility(userId: string): Promise<{
+    userStatus: string;
+    profileStatus: DriverProfileStatus | null;
+    currentVehicle: { id: string; vehicleClass: string; status: string } | null;
+    hasExpiredDocs: boolean;
+  }> {
+    const today = localDate(this.deps.clock.now());
+    const [user, profile, vehicles, expired] = await Promise.all([
+      findUserById(this.deps.sql, userId),
+      findProfile(this.deps.sql, userId),
+      listVehicles(this.deps.sql, userId),
+      hasExpiredDocuments(this.deps.sql, userId, today),
+    ]);
+    const current = vehicles.find((v) => v.isCurrent) ?? null;
+    return {
+      userStatus: user?.status ?? "deleted",
+      profileStatus: profile?.status ?? null,
+      currentVehicle: current ? { id: current.id, vehicleClass: current.vehicleClass, status: current.status } : null,
+      hasExpiredDocs: expired,
+    };
+  }
+
   // --- Чтение ---
 
   private async assemble(sql: Sql, row: ProfileRow): Promise<DriverProfile> {

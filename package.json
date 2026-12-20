@@ -12,6 +12,7 @@
     "dev:multi": "node scripts/dev-multi.mjs",
     "dev:api": "npm run dev -w @taxi/api",
     "dev:web": "npm run dev -w @taxi/web",
+    "dev:sim": "npm run dev -w @taxi/simulator",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "biome check .",

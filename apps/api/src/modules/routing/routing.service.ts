@@ -427,4 +427,12 @@ export class RoutingService {
       normalized,
     };
   }
+
+  async matchTrack(points: ReadonlyArray<{ lat: number; lon: number; timestampS: number; radiusM?: number }>): Promise<{
+    segments: Array<{ polyline6: string; confidence: number; distanceM: number; durationS: number }>;
+    unmatchedCount: number;
+  }> {
+    if (!this.osrmClient) return { segments: [], unmatchedCount: 0 };
+    return this.osrmClient.match(points);
+  }
 }

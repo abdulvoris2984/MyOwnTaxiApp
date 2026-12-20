@@ -63,6 +63,8 @@ export const QuoteOption = z.object({
   currency: z.string().length(3),
   orderable: z.boolean(),
   approximate: z.boolean(),
+  /** Расчётное время подачи ближайшей свободной машины этого класса (Фаза 6), с. */
+  etaToPickupS: z.number().int().nonnegative().nullable().optional(),
   breakdown: FareBreakdown,
 });
 export type QuoteOption = z.infer<typeof QuoteOption>;

@@ -1,0 +1,17 @@
+{
+  "name": "@taxi/sim-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Общее ядро движения по маршруту, шум GPS и seeded PRNG (для симулятора и ручного вождения)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@taxi/geo": "^0.0.0"
+  }
+}
