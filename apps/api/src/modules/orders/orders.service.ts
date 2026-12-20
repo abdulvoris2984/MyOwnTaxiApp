@@ -82,6 +82,11 @@ export class OrderService {
   private devCommitDelayMs = 0;
   private searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS;
   private onOrderCompletedHooks: Array<(order: OrderDto) => void | Promise<void>> = [];
+  private onOrderTransitionHooks: Array<(order: OrderDto, prevStatus: OrderStatus) => void | Promise<void>> = [];
+  private beforeStartHook: ((orderId: string, driverId: string, pin?: string) => Promise<void>) | null = null;
+  private beforeCompleteHook:
+    | ((orderId: string, driverId: string, location?: LatLon, reason?: string | null) => Promise<void>)
+    | null = null;
 
   constructor(
     private readonly deps: Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log">,
@@ -103,6 +108,20 @@ export class OrderService {
 
   onOrderCompleted(hook: (order: OrderDto) => void | Promise<void>): void {
     this.onOrderCompletedHooks.push(hook);
+  }
+
+  onOrderTransition(hook: (order: OrderDto, prevStatus: OrderStatus) => void | Promise<void>): void {
+    this.onOrderTransitionHooks.push(hook);
+  }
+
+  setBeforeStartHook(hook: (orderId: string, driverId: string, pin?: string) => Promise<void>): void {
+    this.beforeStartHook = hook;
+  }
+
+  setBeforeCompleteHook(
+    hook: (orderId: string, driverId: string, location?: LatLon, reason?: string | null) => Promise<void>,
+  ): void {
+    this.beforeCompleteHook = hook;
   }
 
   setDevCommitDelayMs(ms: number): void {
@@ -499,6 +518,11 @@ export class OrderService {
         if (!this.outbox.isPaused()) {
           void this.outbox.processBatch(20).catch(() => undefined);
         }
+        for (const hook of this.onOrderTransitionHooks) {
+          await Promise.resolve(hook(dto, outcome.prevStatus)).catch((err) =>
+            this.deps.log.warn({ err, orderId: dto.id }, "ошибка обработчика перехода заказа"),
+          );
+        }
         if (dto.status === "completed") {
           for (const hook of this.onOrderCompletedHooks) {
             await Promise.resolve(hook(dto)).catch((err) =>
@@ -593,12 +617,19 @@ export class OrderService {
     return res.order;
   }
 
-  async driverStart(actor: AuthUser, orderId: string, expectedVersion?: number): Promise<OrderDto> {
+  async driverStart(
+    actor: AuthUser,
+    orderId: string,
+    input: { pin?: string; expectedVersion?: number } = {},
+  ): Promise<OrderDto> {
+    if (this.beforeStartHook) {
+      await this.beforeStartHook(orderId, actor.id, input.pin);
+    }
     const res = await this.applyCommand(
       orderId,
       { type: "start" },
       { type: "driver", id: actor.id },
-      { expectedVersion },
+      { expectedVersion: input.expectedVersion },
     );
     return res.order;
   }
@@ -606,8 +637,11 @@ export class OrderService {
   async driverComplete(
     actor: AuthUser,
     orderId: string,
-    input: { location?: LatLon; expectedVersion?: number },
+    input: { location?: LatLon; reason?: string | null; expectedVersion?: number },
   ): Promise<OrderDto> {
+    if (this.beforeCompleteHook) {
+      await this.beforeCompleteHook(orderId, actor.id, input.location, input.reason);
+    }
     const res = await this.applyCommand(
       orderId,
       { type: "complete", location: input.location },

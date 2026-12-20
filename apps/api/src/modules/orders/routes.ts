@@ -7,7 +7,9 @@ import {
   CreateOrderBody,
   CreateOrderResponse,
   DriverCancelOrderBody,
+  DriverCompleteOrderBody,
   DriverLocationActionBody,
+  DriverStartOrderBody,
   OrderActiveResponse,
   OrderDto,
   OrderEventsResponse,
@@ -182,14 +184,17 @@ export function registerOrderRoutes(app: App, deps: AppDeps, orders: OrderServic
       preHandler: requireDriver,
       schema: {
         tags: ["orders", "driver"],
-        summary: "Начать поездку (driver_arrived → in_progress)",
+        summary: "Начать поездку (driver_arrived → in_progress; опциональная проверка PIN)",
         params: OrderIdParams,
-        body: DriverLocationActionBody.optional(),
+        body: DriverStartOrderBody.optional(),
         response: { 200: z.object({ order: OrderDto }) },
       },
     },
     async (req) => ({
-      order: await orders.driverStart(getAuthUser(req), req.params.id, req.body?.expectedVersion),
+      order: await orders.driverStart(getAuthUser(req), req.params.id, {
+        pin: req.body?.pin,
+        expectedVersion: req.body?.expectedVersion,
+      }),
     }),
   );
 
@@ -199,15 +204,16 @@ export function registerOrderRoutes(app: App, deps: AppDeps, orders: OrderServic
       preHandler: requireDriver,
       schema: {
         tags: ["orders", "driver"],
-        summary: "Завершить поездку (in_progress → completed)",
+        summary: "Завершить поездку (in_progress → completed; проверка геофенса 300 м)",
         params: OrderIdParams,
-        body: DriverLocationActionBody.optional(),
+        body: DriverCompleteOrderBody.optional(),
         response: { 200: z.object({ order: OrderDto }) },
       },
     },
     async (req) => ({
       order: await orders.driverComplete(getAuthUser(req), req.params.id, {
         location: req.body?.location,
+        reason: req.body?.reason,
         expectedVersion: req.body?.expectedVersion,
       }),
     }),

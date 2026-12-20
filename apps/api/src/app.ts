@@ -27,6 +27,7 @@ import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
 import { registerTrackingRoutes, TrackingService } from "./modules/tracking";
+import { registerTripRoutes, TripService } from "./modules/trip";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
 import { registerRequestContext } from "./platform/request-context";
@@ -49,6 +50,7 @@ export async function buildApp(deps: AppDeps) {
   const tracking = deps.tracking ?? new TrackingService(deps, drivers, routing);
   const orders = deps.orders ?? new OrderService(deps, drivers, realtime, tracking);
   const dispatch = deps.dispatch ?? new DispatchService(deps, orders, routing, realtime, tracking);
+  const trip = deps.trip ?? new TripService(deps, orders, routing, realtime, tracking);
   const fullDeps: AppDeps = {
     ...deps,
     geocoding,
@@ -62,6 +64,7 @@ export async function buildApp(deps: AppDeps) {
     tracking,
     orders,
     dispatch,
+    trip,
   };
 
   // Интеграция Фазы 6: карточки тарифов показывают ETA ближайшей машины, а WS принимает GPS и подписки карты
@@ -169,6 +172,7 @@ export async function buildApp(deps: AppDeps) {
   registerTrackingRoutes(app, fullDeps, tracking);
   registerOrderRoutes(app, fullDeps, orders);
   registerDispatchRoutes(app, fullDeps);
+  registerTripRoutes(app, fullDeps);
   if (!isProduction)
     registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking, orders });
 

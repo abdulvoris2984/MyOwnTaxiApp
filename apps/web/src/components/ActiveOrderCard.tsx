@@ -1,8 +1,11 @@
 import type { CancelReason, OrderDto } from "@taxi/contracts";
 import { useState } from "react";
 import { CANCEL_REASON_LABELS, useCancelPassengerOrder } from "../api/orders";
-import { formatMoneyMinor } from "../lib/money";
+import { useCreateShareLink, useRevokeShareLink, useTripSnapshot } from "../api/trip";
+import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/money";
 import { useRealtimeEvent } from "../realtime/RealtimeProvider";
+import { useToasts } from "../stores/toasts";
+import { TripChatBox } from "./TripChatBox";
 
 const STATUS_TITLES: Record<OrderDto["status"], string> = {
   searching: "Ищем ближайшую машину…",
@@ -17,15 +20,37 @@ const STATUS_TITLES: Record<OrderDto["status"], string> = {
 /** Карточка активного заказа пассажира с пессимистичной отменой («Отменяем…» до подтверждения сервера). */
 export function ActiveOrderCard({ order, onNewTrip }: { order: OrderDto; onNewTrip: () => void }) {
   const cancel = useCancelPassengerOrder();
+  const pushToast = useToasts((s) => s.push);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [reason, setReason] = useState<CancelReason>("changed_plans");
   const [searchProgress, setSearchProgress] = useState<{ round: number; radiusM: number } | null>(null);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const hasDriver =
+    order.status === "driver_assigned" ||
+    order.status === "driver_arrived" ||
+    order.status === "in_progress" ||
+    order.status === "completed";
+  const tripSnap = useTripSnapshot(order.id, hasDriver);
+  const createShare = useCreateShareLink(order.id);
+  const revokeShare = useRevokeShareLink(order.id);
 
   useRealtimeEvent("order.search.progress", (raw) => {
     const p = raw as { orderId?: string; round?: number; radiusM?: number };
     if (p.orderId === order.id && typeof p.round === "number" && typeof p.radiusM === "number") {
       setSearchProgress({ round: p.round, radiusM: p.radiusM });
     }
+  });
+
+  useRealtimeEvent("trip.driver.approaching", (raw) => {
+    const p = raw as { orderId?: string };
+    if (p.orderId === order.id) {
+      pushToast({ kind: "info", title: "Водитель подъезжает — будьте готовы выйти" });
+    }
+  });
+
+  useRealtimeEvent("trip.route.updated", (raw) => {
+    const p = raw as { orderId?: string };
+    if (p.orderId === order.id) void tripSnap.refetch();
   });
 
   const canCancel =
@@ -64,8 +89,68 @@ export function ActiveOrderCard({ order, onNewTrip }: { order: OrderDto; onNewTr
           <div className="muted">
             {order.vehicle.color} {order.vehicle.make} {order.vehicle.model} · класс {order.vehicleClass}
           </div>
+          {tripSnap.data?.progress && (
+            <div className="muted mono" style={{ fontSize: "var(--text-xs)" }}>
+              Осталось {formatDistanceKm(tripSnap.data.progress.remainingM)} · ETA ~
+              {formatDurationEta(tripSnap.data.progress.etaS)}
+              {tripSnap.data.progress.offRoute ? " · перестраиваем маршрут" : ""}
+            </div>
+          )}
+          {tripSnap.data?.pin && (order.status === "driver_assigned" || order.status === "driver_arrived") && (
+            <div className="row" style={{ marginTop: 4 }}>
+              <span className="muted">PIN посадки:</span>
+              <strong className="pill-badge pill-badge--ok mono" style={{ fontSize: "var(--text-md)" }}>
+                {tripSnap.data.pin}
+              </strong>
+            </div>
+          )}
+          {tripSnap.data?.waiting && order.status === "driver_arrived" && (
+            <div className="muted mono" style={{ fontSize: "var(--text-xs)" }}>
+              {tripSnap.data.waiting.paidS > 0
+                ? `Платное ожидание: ${Math.ceil(tripSnap.data.waiting.paidS / 60)} мин (${formatMoneyMinor(tripSnap.data.waiting.ratePerMinMinor, order.currency)}/мин)`
+                : `Бесплатное ожидание до ${new Date(tripSnap.data.waiting.freeEndsAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`}
+            </div>
+          )}
         </div>
       )}
+
+      {hasDriver && !isTerminal && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          {!shareUrl ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={createShare.isPending}
+              onClick={() =>
+                createShare.mutate(undefined, {
+                  onSuccess: (s) => {
+                    setShareUrl(s.url);
+                    void navigator.clipboard?.writeText(s.url).catch(() => undefined);
+                    pushToast({ kind: "info", title: "Ссылка на поездку создана и скопирована" });
+                  },
+                })
+              }
+            >
+              🔗 Поделиться поездкой
+            </button>
+          ) : (
+            <>
+              <a href={shareUrl} target="_blank" rel="noreferrer" className="btn">
+                Открыть /share
+              </a>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => revokeShare.mutate(undefined, { onSuccess: () => setShareUrl(null) })}
+              >
+                Отозвать ссылку
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {hasDriver && <TripChatBox orderId={order.id} viewerRole="passenger" />}
 
       <div className="muted" style={{ fontSize: "var(--text-xs)" }}>
         <strong>A:</strong> {order.pickup.title ?? `${order.pickup.lat.toFixed(4)}, ${order.pickup.lon.toFixed(4)}`}

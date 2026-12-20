@@ -13,6 +13,7 @@ import { Launcher } from "./pages/Launcher";
 import { LoginScreen } from "./pages/LoginScreen";
 import { PassengerScreen } from "./pages/PassengerScreen";
 import { SessionsScreen } from "./pages/SessionsScreen";
+import { ShareTripPage } from "./pages/ShareTripPage";
 import { SimScreen } from "./pages/SimScreen";
 
 /** На ролевом хосте (driver.localhost…) корень ведёт в раздел роли, на обычном localhost — лаунчер. */
@@ -87,6 +88,7 @@ export function App() {
           </AuthGate>
         }
       />
+      <Route path="/share/:token" element={<ShareTripPage />} />
       <Route path="/sim" element={<SimScreen />} />
       <Route path="/dev" element={<DevScreen />} />
       <Route path="*" element={<Home />} />

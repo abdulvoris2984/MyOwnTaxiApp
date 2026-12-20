@@ -54,6 +54,9 @@
 | `dispatch:metrics:{yyyymmddHHMM}` | Hash (`offers`, `accepted`, `declined`, `expired`, `assigned`, `noDrivers`) | 48 ч | `modules/dispatch/dispatch.service.ts` | оперативные счётчики диспетчеризации по минутам | точные метрики пересчитываются из `dispatch.offers` и `dispatch.dispatch_sessions` |
 | `lock:job:reconciler:dispatch` | String (UUIDv7-токен) | 10 с | `modules/dispatch/dispatch.service.ts` | единственный сверщик Redis ↔ PostgreSQL в кластере | аренда освободится через ≤ 10 с |
 | `bull:dispatch:*` / `bull:offer-timeouts:*` | структуры BullMQ | управляется BullMQ | `modules/dispatch/dispatch.service.ts` | очередь шагов сессий и отложенные таймауты офферов (`jobId = offerId`) | сверщик `DispatchService.reconcile` истечёт сиротские офферы и возобновит активные сессии |
+| `trip:progress:{orderId}` | Hash `{routeVersion, sM, remainingM, etaS, crossTrackM, offRoute, lat, lon, bearing, speedMps, at}` | 24 ч | `modules/trip/trip.service.ts` | «горячий» прогресс активной поездки для `GET /orders/:id/trip` и `/share/:token` | пересчитается на следующей точке GPS |
+| `trip:reroute-cooldown:{orderId}` | String (`"1"`) | 15 с (`SET NX EX 15`) | `modules/trip/trip.service.ts` | защита от шторма перестроений маршрута при сходе | перестроение сработает при следующем сходе без задержки |
+| `trip:pin-attempts:{orderId}` | String (счётчик `INCR`) | 1 ч | `modules/trip/trip.service.ts` | ограничение подбора 4-значного PIN посадки (макс. 5 попыток) | счётчик сбросится; в БД PIN остаётся прежним |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

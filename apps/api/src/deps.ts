@@ -8,6 +8,7 @@ import type { PricingService } from "./modules/pricing";
 import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
 import type { TrackingService } from "./modules/tracking";
+import type { TripService } from "./modules/trip";
 import type { Clock } from "./platform/clock";
 import type { Config } from "./platform/config";
 import type { Sql } from "./platform/db";
@@ -40,4 +41,5 @@ export type AppDeps = {
   tracking?: TrackingService;
   orders?: OrderService;
   dispatch?: DispatchService;
+  trip?: TripService;
 };

@@ -14,8 +14,10 @@ import {
   useStartShift,
   useTakeoverShift,
 } from "../api/tracking";
+import { useTripSnapshot } from "../api/trip";
 import { DriverOfferOverlay } from "../components/DriverOfferOverlay";
 import { RoleLayout } from "../components/RoleLayout";
+import { TripChatBox } from "../components/TripChatBox";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
 import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
@@ -57,8 +59,11 @@ function DriverSheet() {
 
   const [manualDriving, setManualDriving] = useState(false);
   const [sentCount, setSentCount] = useState(0);
+  const [pinInput, setPinInput] = useState("");
   const seqRef = useRef(1);
   const followerRef = useRef<RouteFollower | null>(null);
+  const activeOrder = activeOrderQuery.data?.order ?? null;
+  const driverTripSnap = useTripSnapshot(activeOrder?.id, Boolean(activeOrder));
 
   const dState = stateQuery.data;
   const status = dState?.status ?? "offline";
@@ -218,6 +223,12 @@ function DriverSheet() {
             <br />
             B: {activeOrderQuery.data.order.dropoff.title ?? "точка назначения"}
           </div>
+          {driverTripSnap.data?.route?.steps[0] && (
+            <div className="alert" style={{ padding: "6px 10px", fontSize: "var(--text-xs)" }}>
+              <strong>Навигация ({driverTripSnap.data.route.leg}):</strong>{" "}
+              {driverTripSnap.data.route.steps[0].instruction} ({driverTripSnap.data.route.steps[0].distanceM} м)
+            </div>
+          )}
           <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             {activeOrderQuery.data.order.status === "driver_assigned" && (
               <>
@@ -255,6 +266,16 @@ function DriverSheet() {
             )}
             {activeOrderQuery.data.order.status === "driver_arrived" && (
               <>
+                {driverTripSnap.data?.pinEnabled && (
+                  <input
+                    className="input mono"
+                    style={{ width: 96 }}
+                    placeholder="PIN (4 ц.)"
+                    maxLength={4}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  />
+                )}
                 <button
                   type="button"
                   className="btn btn--accent"
@@ -263,6 +284,7 @@ function DriverSheet() {
                     orderAction.mutate({
                       orderId: activeOrderQuery.data?.order?.id ?? "",
                       action: "start",
+                      body: pinInput.length === 4 ? { pin: pinInput } : {},
                     })
                   }
                 >
@@ -302,6 +324,7 @@ function DriverSheet() {
               </button>
             )}
           </div>
+          <TripChatBox orderId={activeOrderQuery.data.order.id} viewerRole="driver" />
         </div>
       )}
 

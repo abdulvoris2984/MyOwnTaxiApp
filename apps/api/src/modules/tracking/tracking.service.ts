@@ -82,6 +82,7 @@ type HotDriverState = {
   vehicleId: string;
   shiftId: string;
   deviceSessionId: string;
+  orderId: string | null;
   lat: number;
   lon: number;
   accuracyM: number;
@@ -113,6 +114,7 @@ function parseHotState(raw: Record<string, string>): HotDriverState | null {
     vehicleId: raw.vehicleId || "",
     shiftId: raw.shiftId,
     deviceSessionId: raw.deviceSessionId || "",
+    orderId: raw.orderId || null,
     lat: Number(raw.lat ?? 0),
     lon: Number(raw.lon ?? 0),
     accuracyM: Number(raw.accuracyM ?? 15),
@@ -152,6 +154,18 @@ export class TrackingService {
   private densityTimer: ReturnType<typeof setInterval> | null = null;
   private staleTimer: ReturnType<typeof setInterval> | null = null;
   private shiftEndedHooks: Array<(driverId: string, reason: ShiftEndReason) => void | Promise<void>> = [];
+  private locationAcceptedHooks: Array<
+    (ev: {
+      driverId: string;
+      orderId: string;
+      lat: number;
+      lon: number;
+      accuracyM: number;
+      speedMps: number;
+      headingDeg: number;
+      at: Date;
+    }) => void | Promise<void>
+  > = [];
 
   // Скользящие метрики для /dev/tracking/stats
   private statsWindowStartMs = Date.now();
@@ -169,6 +183,21 @@ export class TrackingService {
 
   onShiftEnded(hook: (driverId: string, reason: ShiftEndReason) => void | Promise<void>): void {
     this.shiftEndedHooks.push(hook);
+  }
+
+  onLocationAccepted(
+    hook: (ev: {
+      driverId: string;
+      orderId: string;
+      lat: number;
+      lon: number;
+      accuracyM: number;
+      speedMps: number;
+      headingDeg: number;
+      at: Date;
+    }) => void | Promise<void>,
+  ): void {
+    this.locationAcceptedHooks.push(hook);
   }
 
   private pseudonym(viewerSid: string, driverId: string): string {
@@ -901,7 +930,7 @@ export class TrackingService {
         recordedAt: new Date(recordedMs),
         receivedAt: now,
         shiftId: state.shiftId,
-        orderId: null,
+        orderId: state.orderId,
         rawLat: pt.lat,
         rawLon: pt.lon,
         filteredLat: filtLat,
@@ -913,6 +942,24 @@ export class TrackingService {
         flags,
         deviceSeq: pt.seq,
       });
+
+      if (state.orderId && this.locationAcceptedHooks.length > 0) {
+        const locEv = {
+          driverId,
+          orderId: state.orderId,
+          lat: filtLat,
+          lon: filtLon,
+          accuracyM: pt.accuracyM,
+          speedMps: filtSpeed,
+          headingDeg: filtHeading,
+          at: new Date(recordedMs),
+        };
+        for (const hook of this.locationAcceptedHooks) {
+          await Promise.resolve(hook(locEv)).catch((err) =>
+            this.deps.log.warn({ err, driverId, orderId: state.orderId }, "ошибка обработчика GPS поездки"),
+          );
+        }
+      }
 
       // Адаптивный интервал отправки (стоянка → 10 с, движение → 3 с)
       if (socket && isStationary) {

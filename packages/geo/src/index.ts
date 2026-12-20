@@ -5,4 +5,5 @@ export * from "./kalman";
 export * from "./local-projection";
 export * from "./polygon";
 export * from "./polyline";
+export * from "./route-progress";
 export * from "./tiles";
