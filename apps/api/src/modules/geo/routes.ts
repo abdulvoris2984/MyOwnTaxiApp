@@ -111,7 +111,7 @@ export function registerGeoRoutes(app: App, deps: AppDeps, geocoding: GeocodingG
     async (request) => resolvePoint(deps.sql, request.query.lat, request.query.lon),
   );
 
-  // --- Фаза 2: Геокодинг и пользовательские места (требуют request.user / X-Dev-User-Id) ---
+  // --- Фаза 2: Геокодинг и пользовательские места (требуют входа: Bearer access-токен, Фаза 4) ---
 
   app.get(
     "/api/v1/geo/autocomplete",

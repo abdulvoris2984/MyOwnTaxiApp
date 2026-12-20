@@ -1,5 +1,7 @@
+import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
+import multipart from "@fastify/multipart";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import { jsonSchemaTransform } from "fastify-type-provider-zod";
@@ -8,7 +10,16 @@ import { registerDevRoutes } from "./modules/dev/routes";
 import { GeocodingGateway } from "./modules/geo";
 import { registerGeoRoutes } from "./modules/geo/routes";
 import { registerHealthRoutes } from "./modules/health/routes";
-import { registerDevAuth } from "./modules/identity";
+import {
+  AuthService,
+  DevInboxSmsSender,
+  DriversService,
+  LocalFileStorage,
+  loadJwtKeyStore,
+  registerAuth,
+} from "./modules/identity";
+import { registerAuthRoutes } from "./modules/identity/auth.routes";
+import { MAX_DOCUMENT_BYTES, registerAdminRoutes, registerDriverRoutes } from "./modules/identity/drivers.routes";
 import { registerMetaRoutes } from "./modules/meta/routes";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
@@ -26,11 +37,15 @@ export async function buildApp(deps: AppDeps) {
   const geocoding = deps.geocoding ?? new GeocodingGateway(deps);
   const routing = deps.routing ?? new RoutingService(deps);
   const pricing = deps.pricing ?? new PricingService(deps, routing);
-  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing };
+  const jwtKeys = deps.jwtKeys ?? loadJwtKeyStore(deps.config, deps.log);
+  const sms = deps.sms ?? new DevInboxSmsSender(deps);
+  const auth = deps.auth ?? new AuthService({ ...deps, jwtKeys, sms });
+  const drivers = deps.drivers ?? new DriversService(deps, new LocalFileStorage(deps.config.uploadsDir));
+  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers };
 
   registerRequestContext(app);
   registerErrorHandling(app);
-  registerDevAuth(app);
+  registerAuth(app);
 
   // Базовые security-заголовки. CSP выключен: API отдаёт JSON, а Swagger UI в dev требует inline-скриптов (вернёмся в Фазе 14).
   await app.register(helmet, { contentSecurityPolicy: false });
@@ -40,12 +55,21 @@ export async function buildApp(deps: AppDeps) {
     origin: deps.config.corsOrigins,
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     exposedHeaders: ["x-request-id", "retry-after"],
+    // cookie (refresh) нужен только для same-origin через прокси Vite; кросс-доменные запросы его не получат
+    credentials: false,
   });
+  // Разбор Cookie (refresh-токен) и multipart (загрузка документов: 1 файл ≤ 5 МБ)
+  await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 5, parts: 8 } });
 
   if (!isProduction) {
     await app.register(swagger, {
       openapi: {
         info: { title: "YandexClone API", version: deps.version, description: "Учебный агрегатор такси" },
+        components: {
+          securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },
+        },
+        security: [{ bearerAuth: [] }],
       },
       transform: jsonSchemaTransform,
     });
@@ -57,7 +81,10 @@ export async function buildApp(deps: AppDeps) {
   registerGeoRoutes(app, fullDeps, geocoding);
   registerRoutingRoutes(app, fullDeps, routing, () => pricing.resolveCurrentEtaContext());
   registerPricingRoutes(app, fullDeps, pricing);
-  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing });
+  registerAuthRoutes(app, fullDeps, { drivers, jwtKeys });
+  registerDriverRoutes(app, fullDeps, drivers);
+  await registerAdminRoutes(app, fullDeps, drivers);
+  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers });
 
   return app;
 }

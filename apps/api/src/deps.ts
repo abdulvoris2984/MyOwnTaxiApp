@@ -1,6 +1,7 @@
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 import type { GeocodingGateway } from "./modules/geo";
+import type { AuthService, DriversService, JwtKeyStore, SmsSender } from "./modules/identity";
 import type { PricingService } from "./modules/pricing";
 import type { RoutingService } from "./modules/routing";
 import type { Clock } from "./platform/clock";
@@ -25,4 +26,10 @@ export type AppDeps = {
   geocoding?: GeocodingGateway;
   routing?: RoutingService;
   pricing?: PricingService;
+  /** Ключи подписи JWT. Не передан — buildApp загрузит их из infra/secrets/jwt (или создаст временный в dev) */
+  jwtKeys?: JwtKeyStore;
+  /** Отправка SMS. Не передан — dev-«входящие» в Redis */
+  sms?: SmsSender;
+  auth?: AuthService;
+  drivers?: DriversService;
 };

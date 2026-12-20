@@ -381,23 +381,6 @@
   opacity: 0.7;
 }
 
-.dev-user-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.dev-user-select__input {
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text);
-  font: inherit;
-}
-
 .link-btn {
   border: none;
   background: transparent;

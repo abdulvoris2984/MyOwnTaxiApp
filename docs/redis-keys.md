@@ -21,6 +21,14 @@
 | `quote:{quoteId}` | Hash `{userId, quoteGroupId, priceMinor, currency, tariffId, vehicleClass, expiresAt, approximate}` | 300 с (срок жизни quote) | `modules/pricing/quotes.service.ts` | быстрая проверка quote при создании заказа (Фаза 7) | источник истины — `pricing.fare_quotes` в PostgreSQL; проверка пойдёт в базу |
 | `rl:tb:quotes:{userId}` | Hash `{tokens, ts}` | 60 с | `platform/rate-limit/token-bucket.ts` | `POST /api/v1/pricing/quotes` | ведро пользователя сбрасывается до полной ёмкости (`10` жетонов, пополнение `2/с`) |
 | `rl:fw:{scope}:{subject}:{epochSec}` | String (целый счётчик) | 2 с | `platform/rate-limit/fixed-window.ts` (учебный лимитер) | тесты сравнения алгоритмов rate limiting | счётчик текущей секунды начинается с нуля |
+| `auth:otp:{otpRequestId}` | Hash `{phone, codeHash, attempts, createdAt}` | 300 с (срок кода) | `modules/identity/auth.service.ts` (`/auth/otp/request`) | `/auth/otp/verify` — Lua-скрипт атомарно проверяет существование и делает `HINCRBY attempts` | код пропал = истёк: пользователь запросит новый. Сам код не хранится — только HMAC с перцем |
+| `auth:otp:cooldown:{phoneE164}` | String `"1"` | 60 с (`SET NX EX`) | там же | там же | можно запросить код раньше на минуту — безвредно |
+| `auth:otp:daily:{phoneE164}:{yyyymmdd}` | String (счётчик) | 86400 с | там же (`INCR`, дата по Ташкенту) | там же — больше 10 → `OTP_DAILY_LIMIT` | суточный лимит номера начинается заново |
+| `rl:tb:otp-ip:{ip}` | Hash `{tokens, ts}` | 3600 с | `platform/rate-limit/token-bucket.ts` | `/auth/otp/request` | ведро IP сбрасывается до ёмкости (20 запросов кода в час) |
+| `rl:global:sms:{epochMinute}` | String (счётчик) | 120 с | `modules/identity/auth.service.ts` | там же — больше `SMS_GLOBAL_PER_MIN` (60) → `RATE_LIMITED` | бюджет SMS текущей минуты начинается с нуля |
+| `auth:revoked-sid:{sessionId}` | String `"1"` | 960 с (срок access-токена + 60 с) | выход, «Выйти на всех», блокировка, повтор refresh-токена | проверка каждого access-токена (`denylist.ts`) | если Redis недоступен, проверка идёт в PostgreSQL `identity.sessions.revoked_at` — отозванная сессия не оживёт |
+| `dev:sms:inbox` | List (JSON сообщений, последние 50) | 86400 с | `DevInboxSmsSender` (вместо настоящего SMS-шлюза) | `GET /api/v1/dev/sms-inbox`, подсказка кода на экране входа, Dev-панель | старые dev-SMS исчезают; в production отправителя нет |
+| `lock:job:{jobName}` | String (UUIDv7-токен владельца) | 300 с (`SET NX PX`); по окончании снимается Lua compare-and-delete — только своим токеном | `platform/jobs/lease.ts` | экземпляры API, запускающие ежечасные задачи `driver-documents-expiry`, `auth-tokens-cleanup` | TTL сам освобождает аренду, если экземпляр упал посреди задачи |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

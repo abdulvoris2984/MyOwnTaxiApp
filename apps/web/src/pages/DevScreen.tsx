@@ -14,13 +14,13 @@ import {
   useResetOsrm,
   useUpdateFlag,
 } from "../api/hooks";
-import { DevUserSelect } from "../components/DevUserSelect";
 import { HighlightedText } from "../components/HighlightedText";
 import { RoleLayout } from "../components/RoleLayout";
 import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/money";
 import { useToasts } from "../stores/toasts";
+import { DevAuthTab } from "./dev/DevAuthTab";
 
-type DevTab = "geo" | "routing" | "pricing";
+type DevTab = "auth" | "geo" | "routing" | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
@@ -689,19 +689,29 @@ function PricingSimulatorTab() {
 }
 
 export function DevScreen() {
-  const [tab, setTab] = useState<DevTab>("routing");
+  const [tab, setTab] = useState<DevTab>("auth");
 
   return (
     <RoleLayout screen="dev">
       <div className="row" style={{ flexWrap: "wrap" }}>
         <div>
           <h2 style={{ margin: 0 }}>Инженерная Dev-панель</h2>
-          <div className="muted">Инспекторы геокодера (Фаза 2), дорожного графа OSRM и калькулятора цены (Фаза 3)</div>
+          <div className="muted">
+            Вход и токены (Фаза 4), инспекторы геокодера (Фаза 2), дорожного графа OSRM и калькулятора цены (Фаза 3)
+          </div>
         </div>
-        <DevUserSelect />
       </div>
 
       <div className="dev-tabs" role="tablist" aria-label="Разделы Dev-панели">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "auth"}
+          className={`btn ${tab === "auth" ? "btn--accent" : ""}`}
+          onClick={() => setTab("auth")}
+        >
+          🔐 Вход, токены и SMS (Фаза 4)
+        </button>
         <button
           type="button"
           role="tab"
@@ -731,6 +741,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "auth" && <DevAuthTab />}
       {tab === "routing" && <RoutingAndMatrixTab />}
       {tab === "pricing" && <PricingSimulatorTab />}
       {tab === "geo" && <GeocoderTab />}

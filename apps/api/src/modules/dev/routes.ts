@@ -1,9 +1,13 @@
 import {
+  AuthTokenResponse,
   DevCacheFlushResponse,
   DevForceOpenBody,
   DevGeoInspectQuery,
   DevGeoInspectResponse,
   DevGeoProvidersResponse,
+  DevJobParams,
+  DevJobRunResponse,
+  DevLoginAsBody,
   DevProviderParams,
   DevRouteInspectBody,
   DevRouteInspectResponse,
@@ -19,12 +23,22 @@ import {
   FeatureFlagUpdate,
   type Instance,
   InstanceList,
+  SmsInbox,
 } from "@taxi/contracts";
 import type { AppDeps } from "../../deps";
 import { INSTANCE_KEY_PREFIX } from "../../platform/heartbeat";
 import type { App } from "../../platform/http";
 import type { GeocodingGateway } from "../geo";
-import { createRequireUser, getAuthUser, listUsers } from "../identity";
+import {
+  createRequireUser,
+  type DriversService,
+  getAuthUser,
+  listUsers,
+  readDevInbox,
+  runIdentityJob,
+  toPublicUser,
+} from "../identity";
+import { requestContext, setRefreshCookie } from "../identity/http-helpers";
 import type { PricingService } from "../pricing";
 import type { RoutingService } from "../routing";
 import { listFlags, upsertFlag } from "./flags.repository";
@@ -33,9 +47,9 @@ import { listFlags, upsertFlag } from "./flags.repository";
 export function registerDevRoutes(
   app: App,
   deps: AppDeps,
-  services: { geocoding: GeocodingGateway; routing: RoutingService; pricing: PricingService },
+  services: { geocoding: GeocodingGateway; routing: RoutingService; pricing: PricingService; drivers: DriversService },
 ): void {
-  const { geocoding, routing, pricing } = services;
+  const { geocoding, routing, pricing, drivers } = services;
   const requireUser = createRequireUser(deps);
 
   app.get(
@@ -92,12 +106,57 @@ export function registerDevRoutes(
     },
   );
 
+  // --- Фаза 4: аутентификация ---
+
   app.get(
     "/api/v1/dev/users",
     {
-      schema: { tags: ["dev"], summary: "Сидированные пользователи для X-Dev-User-Id", response: { 200: DevUserList } },
+      schema: { tags: ["dev"], summary: "Пользователи для кнопок быстрого входа", response: { 200: DevUserList } },
     },
-    async () => ({ items: await listUsers(deps.sql) }),
+    async () => ({ items: (await listUsers(deps.sql)).map(toPublicUser) }),
+  );
+
+  app.get(
+    "/api/v1/dev/sms-inbox",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Последние 50 «SMS» (вместо настоящего провайдера)",
+        response: { 200: SmsInbox },
+      },
+    },
+    async () => ({ items: await readDevInbox(deps.redis) }),
+  );
+
+  app.post(
+    "/api/v1/dev/auth/login-as",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Быстрый вход без OTP: полноценная сессия (событие dev_login в журнале)",
+        body: DevLoginAsBody,
+        response: { 200: AuthTokenResponse },
+      },
+    },
+    async (request, reply) => {
+      if (!deps.auth) throw new Error("deps.auth не создан");
+      const login = await deps.auth.loginAs(request.body.userId, requestContext(request, request.body.deviceName));
+      setRefreshCookie(reply, deps.config, login.refreshToken, login.refreshExpiresAt, deps.clock.now());
+      return login.response;
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/jobs/:name/run",
+    {
+      schema: {
+        tags: ["dev"],
+        summary: "Запустить фоновую задачу сейчас (под той же арендой в Redis)",
+        params: DevJobParams,
+        response: { 200: DevJobRunResponse },
+      },
+    },
+    async (request) => runIdentityJob(deps, drivers, request.params.name),
   );
 
   // --- Фаза 2: Геокодинг ---

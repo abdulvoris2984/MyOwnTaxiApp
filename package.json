@@ -30,7 +30,8 @@
     "tiles:build": "node --env-file=.env scripts/build-tiles.mjs",
     "tiles:styles": "node --env-file=.env scripts/build-styles.mjs",
     "photon:build": "node --env-file=.env scripts/build-photon.mjs",
-    "osrm:build": "node --env-file=.env scripts/build-osrm.mjs"
+    "osrm:build": "node --env-file=.env scripts/build-osrm.mjs",
+    "jwt:keys": "node --env-file=.env scripts/gen-jwt-keys.mjs"
   },
   "type": "module",
   "devDependencies": {

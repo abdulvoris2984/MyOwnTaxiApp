@@ -12,13 +12,15 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AppDeps } from "../../deps";
 import { FixedClock } from "../../platform/clock";
-import { buildApp, closeTestDeps, createTestDeps } from "../../test/helpers";
+import { bearersFor, buildApp, closeTestDeps, createTestDeps, scanAll } from "../../test/helpers";
 import { GeocodingGateway } from "./geocoding.service";
 import type { GeocodingProvider, ProviderCandidate } from "./providers/types";
 
 const PASSENGER_1 = "019ac000-0000-7000-8000-000000000101";
 const PASSENGER_2 = "019ac000-0000-7000-8000-000000000102";
 const PASSENGER_3 = "019ac000-0000-7000-8000-000000000103";
+// Bearer-заголовки пассажиров (Фаза 4: вместо X-Dev-User-Id — настоящие сессии через dev-вход)
+let auth: Record<string, { authorization: string }> = {};
 
 describe("Шлюз геокодинга (живой Photon по Узбекистану + места + безопасность)", () => {
   let deps: AppDeps;
@@ -28,6 +30,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     deps = await createTestDeps();
     app = await buildApp(deps);
     await app.ready();
+    auth = await bearersFor(app, [PASSENGER_1, PASSENGER_2, PASSENGER_3]);
     await deps.sql`delete from geo.saved_places where user_id in (${PASSENGER_1}::uuid, ${PASSENGER_2}::uuid)`;
     await deps.sql`delete from geo.recent_places where user_id in (${PASSENGER_1}::uuid, ${PASSENGER_2}::uuid)`;
     await deps.sql`delete from geo.search_feedback where user_id in (${PASSENGER_1}::uuid, ${PASSENGER_2}::uuid)`;
@@ -42,10 +45,16 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     await closeTestDeps(deps);
   });
 
-  it("требует заголовок X-Dev-User-Id (без него → 401 UNAUTHORIZED)", async () => {
+  it("требует Bearer-токен (без него → 401 TOKEN_MISSING; старый dev-заголовок больше не работает)", async () => {
     const res = await app.inject({ method: "GET", url: "/api/v1/geo/autocomplete?q=Амира Темура" });
     expect(res.statusCode).toBe(401);
-    expect(ErrorEnvelope.parse(res.json()).error.code).toBe("UNAUTHORIZED");
+    expect(ErrorEnvelope.parse(res.json()).error.code).toBe("TOKEN_MISSING");
+    const legacy = await app.inject({
+      method: "GET",
+      url: "/api/v1/geo/autocomplete?q=Амира Темура",
+      headers: { ["x-dev-" + "user-id"]: PASSENGER_1 },
+    });
+    expect(legacy.statusCode).toBe(401);
   });
 
   it("живой Photon: находит улицы Ташкента, кэширует в Redis (TTL ~86400) и отдаёт cached: true на повторе", async () => {
@@ -54,7 +63,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const first = await app.inject({
       method: "GET",
       url: "/api/v1/geo/autocomplete?q=Амира%20Темура%204&lat=41.3111&lon=69.2797&lang=ru",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
     });
     expect(first.statusCode).toBe(200);
     const body1 = AutocompleteResponse.parse(first.json());
@@ -64,7 +73,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     expect(body1.items[0]?.inServiceArea).toBe(true);
 
     // Проверяем ключ geo:ac:* и его TTL ≈ 86400 с в Redis
-    const [, keys] = await deps.redis.scan("0", "MATCH", "geo:ac:*", "COUNT", 50);
+    const keys = await scanAll(deps.redis, "geo:ac:*");
     expect(keys.length).toBeGreaterThan(0);
     const ttl = await deps.redis.ttl(keys[0] ?? "");
     expect(ttl).toBeGreaterThan(86_000);
@@ -73,7 +82,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const second = await app.inject({
       method: "GET",
       url: "/api/v1/geo/autocomplete?q=Амира%20Темура%204&lat=41.3111&lon=69.2797&lang=ru",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
     });
     const body2 = AutocompleteResponse.parse(second.json());
     expect(body2.cached).toBe(true);
@@ -84,7 +93,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const resolved = await app.inject({
       method: "POST",
       url: "/api/v1/geo/places/resolve",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { id: topId },
     });
     expect(resolved.statusCode).toBe(200);
@@ -97,7 +106,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Навои&lat=41.3204&lon=69.2546&lang=ru",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -106,7 +115,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Навои&lat=39.6542&lon=66.9597&lang=ru",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -123,7 +132,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/reverse?lat=41.311100&lon=69.279700&lang=ru",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -137,7 +146,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/reverse?lat=41.311105&lon=69.279705&lang=ru",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -149,7 +158,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const createHome = await app.inject({
       method: "POST",
       url: "/api/v1/me/places/saved",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: {
         kind: "home",
         title: "Проспект Амира Темура, 15",
@@ -166,7 +175,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const duplicateHome = await app.inject({
       method: "POST",
       url: "/api/v1/me/places/saved",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: {
         kind: "home",
         title: "Другой дом",
@@ -180,7 +189,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const foreignDelete = await app.inject({
       method: "DELETE",
       url: `/api/v1/me/places/saved/${home.id}`,
-      headers: { "x-dev-user-id": PASSENGER_2 },
+      headers: auth[PASSENGER_2],
     });
     expect(foreignDelete.statusCode).toBe(404);
 
@@ -189,7 +198,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
     const favRes = await app.inject({
       method: "POST",
       url: "/api/v1/me/places/saved",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: {
         kind: "favorite",
         label: xssLabel,
@@ -205,7 +214,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/me/places/saved",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -217,7 +226,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
       const res = await app.inject({
         method: "POST",
         url: "/api/v1/me/places/recent",
-        headers: { "x-dev-user-id": PASSENGER_1 },
+        headers: auth[PASSENGER_1],
         payload: {
           role: "dropoff",
           placeKey: "osm:N:chorsu",
@@ -235,7 +244,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
         await app.inject({
           method: "GET",
           url: "/api/v1/me/places/recent?role=dropoff",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -248,7 +257,7 @@ describe("Шлюз геокодинга (живой Photon по Узбекист
       const fb = await app.inject({
         method: "POST",
         url: "/api/v1/geo/search-feedback",
-        headers: { "x-dev-user-id": PASSENGER_1 },
+        headers: auth[PASSENGER_1],
         payload: {
           sessionId: "019ac000-0000-7000-8000-000000000888",
           queryNorm: "чорсу",
@@ -338,6 +347,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
     deps = { ...baseDeps, geocoding };
     app = await buildApp(deps);
     await app.ready();
+    auth = await bearersFor(app, [PASSENGER_1, PASSENGER_2, PASSENGER_3]);
   });
 
   afterAll(async () => {
@@ -363,7 +373,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Темура%20108&lat=41.3111&lon=69.2797",
-          headers: { "x-dev-user-id": idx < 4 ? PASSENGER_1 : PASSENGER_2 },
+          headers: auth[idx < 4 ? PASSENGER_1 : PASSENGER_2],
         }),
       ),
     );
@@ -383,7 +393,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Темура%20108&lat=41.3111&lon=69.2797",
-          headers: { "x-dev-user-id": PASSENGER_3 },
+          headers: auth[PASSENGER_3],
         }),
       );
     }
@@ -399,7 +409,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
     const otherUser = await app.inject({
       method: "GET",
       url: "/api/v1/geo/autocomplete?q=Темура%20108&lat=41.3111&lon=69.2797",
-      headers: { "x-dev-user-id": PASSENGER_2 },
+      headers: auth[PASSENGER_2],
     });
     expect(otherUser.statusCode).toBe(200);
   });
@@ -417,7 +427,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Уникальный%20запрос%201",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -429,7 +439,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Уникальный%20запрос%202",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -448,7 +458,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Уникальный%20запрос%203",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -464,7 +474,7 @@ describe("Устойчивость шлюза: stampede, rate limit 429 и circu
         await app.inject({
           method: "GET",
           url: "/api/v1/geo/autocomplete?q=Уникальный%20запрос%204",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );

@@ -3,6 +3,7 @@ import { API_URL } from "../api/client";
 import { useFlags, useInstances, useLive, useMeta, useReady, useUpdateFlag } from "../api/hooks";
 import { ROLES, type Role } from "../components/RoleLayout";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { roleHostUrl } from "../lib/hosts";
 import { useAppStore } from "../stores/app";
 
 type Status = "ok" | "warn" | "bad" | "unknown";
@@ -23,16 +24,38 @@ function StatusCard({ title, status, lines }: { title: string; status: Status; l
   );
 }
 
-/** Окна ролей нужного размера: пассажир и водитель — «телефон», симулятор — широкий экран. */
-const WINDOWS: { role: Role; width: number; height: number }[] = [
-  { role: "passenger", width: 390, height: 844 },
-  { role: "driver", width: 390, height: 844 },
-  { role: "sim", width: 1280, height: 800 },
-  { role: "dev", width: 1100, height: 800 },
+/**
+ * Окна ролей нужного размера: пассажир и водитель — «телефон», симулятор — широкий экран.
+ * Роли с входом открываются на своих хостах *.localhost: cookie привязаны к хосту, поэтому
+ * в одном браузере одновременно живут сессии пассажира, двух водителей и админа (ADR 0021).
+ */
+const WINDOWS: {
+  key: string;
+  role: Role;
+  label: string;
+  host: string | null;
+  path: string;
+  width: number;
+  height: number;
+}[] = [
+  {
+    key: "passenger",
+    role: "passenger",
+    label: "Пассажир",
+    host: "passenger",
+    path: "/passenger",
+    width: 390,
+    height: 844,
+  },
+  { key: "driver", role: "driver", label: "Водитель", host: "driver", path: "/driver", width: 390, height: 844 },
+  { key: "driver2", role: "driver", label: "Водитель 2", host: "driver2", path: "/driver", width: 390, height: 844 },
+  { key: "admin", role: "admin", label: "Админ", host: "admin", path: "/admin", width: 1100, height: 800 },
+  { key: "sim", role: "sim", label: "Симулятор", host: null, path: "/sim", width: 1280, height: 800 },
+  { key: "dev", role: "dev", label: "Dev-панель", host: null, path: "/dev", width: 1100, height: 800 },
 ];
 
-function openRoleWindow(role: Role, width: number, height: number) {
-  window.open(`/${role}`, `yc-${role}`, `popup,width=${width},height=${height}`);
+function openRoleWindow(w: (typeof WINDOWS)[number]) {
+  window.open(roleHostUrl(w.host, w.path), `yc-${w.key}`, `popup,width=${w.width},height=${w.height}`);
 }
 
 function useTick(ms: number) {
@@ -91,8 +114,15 @@ export function Launcher() {
             status={apiStatus}
             lines={
               live.data
-                ? [`работает ${live.data.uptimeS} с`, `задержка event loop ${live.data.eventLoopLagMs} мс`, API_URL]
-                : [live.isError ? "не отвечает — запущен ли npm run dev?" : "проверяю…", API_URL]
+                ? [
+                    `работает ${live.data.uptimeS} с`,
+                    `задержка event loop ${live.data.eventLoopLagMs} мс`,
+                    API_URL || "/api через прокси Vite",
+                  ]
+                : [
+                    live.isError ? "не отвечает — запущен ли npm run dev?" : "проверяю…",
+                    API_URL || "/api через прокси Vite",
+                  ]
             }
           />
           <StatusCard
@@ -120,13 +150,15 @@ export function Launcher() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {WINDOWS.map((w) => (
             <button
-              key={w.role}
+              key={w.key}
               type="button"
               className="btn"
-              onClick={() => openRoleWindow(w.role, w.width, w.height)}
+              onClick={() => openRoleWindow(w)}
+              title={roleHostUrl(w.host, w.path)}
             >
               <span className="role-chip" style={{ background: ROLES[w.role].color }} aria-hidden />
-              {ROLES[w.role].title}
+              {w.label}
+              {w.host && <span className="muted"> · {w.host}.localhost</span>}
             </button>
           ))}
           <a className="btn btn--accent" href={`${API_URL}/docs`} target="_blank" rel="noreferrer">

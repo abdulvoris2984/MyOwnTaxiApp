@@ -42,6 +42,7 @@ import {
 import { H3_AUTOCOMPLETE_BIAS_RES, H3_REVERSE_PIN_RES, pointToH3Cell } from "@taxi/geo";
 import { z } from "zod";
 import { useAppStore } from "../stores/app";
+import { useUserKey } from "../stores/auth";
 import { toastError } from "../stores/toasts";
 import { ApiError, apiRequest } from "./client";
 
@@ -147,7 +148,7 @@ export function useAutocomplete(params: {
   lang?: GeocodingLang;
   enabled?: boolean;
 }) {
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   const trimmed = params.query.trim();
   const bias = params.bias ?? { lat: 41.3111, lon: 69.2797 };
   const biasCell = pointToH3Cell(bias, H3_AUTOCOMPLETE_BIAS_RES);
@@ -155,7 +156,7 @@ export function useAutocomplete(params: {
   const canRun = (params.enabled ?? true) && trimmed.length >= 2;
 
   return useQuery({
-    queryKey: ["geo", "ac", devUserId, trimmed.toLocaleLowerCase("ru"), biasCell, lang],
+    queryKey: ["geo", "ac", userKey, trimmed.toLocaleLowerCase("ru"), biasCell, lang],
     enabled: canRun,
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
@@ -180,12 +181,12 @@ export function useAutocomplete(params: {
 }
 
 export function useReverseGeocode(point: LatLon | null, opts: { enabled?: boolean; lang?: GeocodingLang } = {}) {
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   const lang = opts.lang ?? "ru";
   const cellR12 = point ? pointToH3Cell(point, H3_REVERSE_PIN_RES) : null;
 
   return useQuery({
-    queryKey: ["geo", "rev", cellR12, lang, devUserId],
+    queryKey: ["geo", "rev", cellR12, lang, userKey],
     enabled: Boolean(point && cellR12 && (opts.enabled ?? true)),
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
@@ -207,9 +208,9 @@ export function useReverseGeocode(point: LatLon | null, opts: { enabled?: boolea
 }
 
 export function useSavedPlaces() {
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useQuery({
-    queryKey: ["places", "saved", devUserId],
+    queryKey: ["places", "saved", userKey],
     queryFn: () => apiRequest("/api/v1/me/places/saved", { schema: SavedPlaceList }),
     staleTime: 60_000,
   });
@@ -217,18 +218,18 @@ export function useSavedPlaces() {
 
 export function useCreateSavedPlace() {
   const qc = useQueryClient();
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useMutation({
     mutationFn: (body: SavedPlaceCreate) =>
       apiRequest("/api/v1/me/places/saved", { method: "POST", body, schema: SavedPlace }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", userKey] }),
     onError: toastError,
   });
 }
 
 export function useUpdateSavedPlace() {
   const qc = useQueryClient();
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useMutation({
     mutationFn: ({ id, ...body }: SavedPlaceUpdate & { id: string }) =>
       apiRequest(`/api/v1/me/places/saved/${encodeURIComponent(id)}`, {
@@ -236,29 +237,29 @@ export function useUpdateSavedPlace() {
         body,
         schema: SavedPlace,
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", userKey] }),
     onError: toastError,
   });
 }
 
 export function useDeleteSavedPlace() {
   const qc = useQueryClient();
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useMutation({
     mutationFn: (id: string) =>
       apiRequest(`/api/v1/me/places/saved/${encodeURIComponent(id)}`, {
         method: "DELETE",
         schema: z.null(),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", devUserId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["places", "saved", userKey] }),
     onError: toastError,
   });
 }
 
 export function useRecentPlaces(role: PlaceRole, limit = 10) {
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useQuery({
-    queryKey: ["places", "recent", devUserId, role, limit],
+    queryKey: ["places", "recent", userKey, role, limit],
     queryFn: () =>
       apiRequest(`/api/v1/me/places/recent?role=${role}&limit=${limit}`, {
         schema: RecentPlaceList,
@@ -269,12 +270,12 @@ export function useRecentPlaces(role: PlaceRole, limit = 10) {
 
 export function useRecordRecentPlace() {
   const qc = useQueryClient();
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   return useMutation({
     mutationFn: (body: RecentPlaceUpsert) =>
       apiRequest("/api/v1/me/places/recent", { method: "POST", body, schema: RecentPlace }),
     onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ["places", "recent", devUserId, vars.role] });
+      qc.invalidateQueries({ queryKey: ["places", "recent", userKey, vars.role] });
     },
   });
 }
@@ -392,12 +393,12 @@ export function useQuotesQuery(params: {
   enabled: boolean;
   refreshEpoch?: number;
 }) {
-  const devUserId = useAppStore((s) => s.devUserId);
+  const userKey = useUserKey();
   const pKey = params.pickup ? `${params.pickup.lat.toFixed(5)},${params.pickup.lon.toFixed(5)}` : null;
   const dKey = params.dropoff ? `${params.dropoff.lat.toFixed(5)},${params.dropoff.lon.toFixed(5)}` : null;
 
   return useQuery({
-    queryKey: ["pricing", "quotes", devUserId, pKey, dKey, params.routeId, params.refreshEpoch ?? 0],
+    queryKey: ["pricing", "quotes", userKey, pKey, dKey, params.routeId, params.refreshEpoch ?? 0],
     enabled: Boolean(params.enabled && params.pickup && params.dropoff),
     placeholderData: keepPreviousData,
     staleTime: 60_000,

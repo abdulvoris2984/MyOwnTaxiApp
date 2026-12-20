@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 
 export type Toast = { id: number; kind: "error" | "info"; title: string; detail?: string };
 

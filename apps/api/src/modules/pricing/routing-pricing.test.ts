@@ -11,7 +11,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AppDeps } from "../../deps";
 import { FixedClock } from "../../platform/clock";
-import { buildApp, closeTestDeps, createTestDeps } from "../../test/helpers";
+import { bearersFor, buildApp, closeTestDeps, createTestDeps, scanAll } from "../../test/helpers";
 import { RoutingService } from "../routing";
 
 const PASSENGER_1 = "019ac000-0000-7000-8000-000000000101";
@@ -26,6 +26,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
   let deps: AppDeps;
   let clock: FixedClock;
   let app: Awaited<ReturnType<typeof buildApp>>;
+  let auth: Record<string, { authorization: string }> = {};
 
   beforeAll(async () => {
     // Вторник 04:00 UTC = 09:00 по Ташкенту (утренний час пик 1.35)
@@ -34,6 +35,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     deps.routing = new RoutingService(deps);
     app = await buildApp(deps);
     await app.ready();
+    auth = await bearersFor(app, [PASSENGER_1, PASSENGER_2]);
     await deps.redis.del(`rl:tb:quotes:${PASSENGER_1}`, `rl:tb:quotes:${PASSENGER_2}`);
   });
 
@@ -49,7 +51,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const ok = await app.inject({
       method: "POST",
       url: "/api/v1/routing/snap",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { point: AMIR_TEMUR, purpose: "pickup" },
     });
     expect(ok.statusCode).toBe(200);
@@ -60,7 +62,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const swapped = await app.inject({
       method: "POST",
       url: "/api/v1/routing/snap",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { point: { lat: 69.2797, lon: 41.3111 }, purpose: "pickup" },
     });
     expect(swapped.statusCode).toBe(422);
@@ -68,13 +70,13 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
   });
 
   it("OSRM /route: строит маршрут с альтернативами в polyline6, различает A→B и B→A и инвалидирует кэш сменой версии графа", async () => {
-    const [, oldKeys] = await deps.redis.scan("0", "MATCH", "route:*", "COUNT", 100);
+    const oldKeys = await scanAll(deps.redis, "route:*");
     if (oldKeys.length > 0) await deps.redis.unlink(...oldKeys);
 
     const abRes = await app.inject({
       method: "POST",
       url: "/api/v1/routing/route",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { pickup: AMIR_TEMUR, dropoff: CHORSU, alternatives: true, steps: true },
     });
     expect(abRes.statusCode).toBe(200);
@@ -91,7 +93,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
         await app.inject({
           method: "POST",
           url: "/api/v1/routing/route",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
           payload: { pickup: AMIR_TEMUR, dropoff: CHORSU, alternatives: true, steps: true },
         })
       ).json(),
@@ -107,7 +109,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
           await app.inject({
             method: "POST",
             url: "/api/v1/routing/route",
-            headers: { "x-dev-user-id": PASSENGER_1 },
+            headers: auth[PASSENGER_1],
             payload: { pickup: AMIR_TEMUR, dropoff: CHORSU, alternatives: true, steps: true },
           })
         ).json(),
@@ -123,7 +125,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
         await app.inject({
           method: "POST",
           url: "/api/v1/routing/route",
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
           payload: { pickup: CHORSU, dropoff: AMIR_TEMUR, alternatives: false, steps: false },
         })
       ).json(),
@@ -235,7 +237,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const outRes = await app.inject({
       method: "POST",
       url: "/api/v1/pricing/quotes",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { pickup: SAMARKAND, dropoff: AMIR_TEMUR },
     });
     expect(outRes.statusCode).toBe(422);
@@ -245,7 +247,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const closeRes = await app.inject({
       method: "POST",
       url: "/api/v1/pricing/quotes",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: { pickup: AMIR_TEMUR, dropoff: { lat: 41.3113, lon: 69.2798 } },
     });
     expect(closeRes.statusCode).toBe(422);
@@ -255,7 +257,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const createdRes = await app.inject({
       method: "POST",
       url: "/api/v1/pricing/quotes",
-      headers: { "x-dev-user-id": PASSENGER_1 },
+      headers: auth[PASSENGER_1],
       payload: {
         pickup: { ...AMIR_TEMUR, title: "Сквер Амира Темура" },
         dropoff: { ...TASHKENT_AIRPORT, title: "Аэропорт Ташкент" },
@@ -283,7 +285,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
         await app.inject({
           method: "GET",
           url: `/api/v1/pricing/quotes/${quoteId}`,
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -293,7 +295,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
     const foreign = await app.inject({
       method: "GET",
       url: `/api/v1/pricing/quotes/${quoteId}`,
-      headers: { "x-dev-user-id": PASSENGER_2 },
+      headers: auth[PASSENGER_2],
     });
     expect(foreign.statusCode).toBe(404);
 
@@ -304,7 +306,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
         await app.inject({
           method: "GET",
           url: `/api/v1/pricing/quotes/${quoteId}`,
-          headers: { "x-dev-user-id": PASSENGER_1 },
+          headers: auth[PASSENGER_1],
         })
       ).json(),
     );
@@ -319,7 +321,7 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
       const res = await app.inject({
         method: "POST",
         url: "/api/v1/pricing/quotes",
-        headers: { "x-dev-user-id": PASSENGER_1 },
+        headers: auth[PASSENGER_1],
         payload: {
           pickup: { lat: 41.3351, lon: 69.2862 },
           dropoff: { lat: 41.2814, lon: 69.2119 },

@@ -1,5 +1,6 @@
 import pkg from "../package.json" with { type: "json" };
 import { buildApp } from "./app";
+import { DriversService, LocalFileStorage, startIdentityJobs } from "./modules/identity";
 import { recordStart, recordStop } from "./platform/boot-log";
 import { systemClock } from "./platform/clock";
 import { type Config, ConfigError, loadConfig } from "./platform/config";
@@ -65,7 +66,23 @@ async function main(): Promise<void> {
   const heartbeat = startHeartbeat({ redis, log, clock, instanceId: config.instanceId, version: pkg.version });
   shutdown.register("heartbeat", () => heartbeat.stop());
 
-  const app = await buildApp({ config, log, sql, redis, clock, eventLoop, shutdown, version: pkg.version, startedAt });
+  const drivers = new DriversService({ sql, clock, log, config }, new LocalFileStorage(config.uploadsDir));
+  const app = await buildApp({
+    config,
+    log,
+    sql,
+    redis,
+    clock,
+    eventLoop,
+    shutdown,
+    version: pkg.version,
+    startedAt,
+    drivers,
+  });
+  // Фоновые задачи (раз в час, под арендой в Redis): просроченные документы водителей, чистка refresh-токенов
+  const jobs = startIdentityJobs({ sql, redis, clock, log }, drivers);
+  shutdown.register("identity-jobs", () => jobs.stop());
+
   // Последний зарегистрированный — первый при остановке: сначала перестаём принимать запросы
   shutdown.register("http", () => app.close());
 

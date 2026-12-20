@@ -1,4 +1,8 @@
+import { resolve } from "node:path";
 import { z } from "zod";
+
+/** Корень репозитория (apps/api/src/platform → ../../../..): от него считаются пути к ключам и загрузкам. */
+export const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 
 /**
  * Конфигурация по принципу 12-factor: всё берётся из переменных окружения
@@ -53,7 +57,48 @@ const ConfigSchema = z.object({
   OSRM_TIMEOUT_MS: z.coerce.number().int().min(100).max(15_000).default(2000),
   /** Версия дорожного графа для ключей кэша Redis (route:v<версия>:…) */
   OSRM_GRAPH_VERSION: z.string().min(1).default("2026-12-15"),
+  /** Папка с приватными ключами подписи JWT: <kid>.pem (Ed25519, PKCS#8). Создаются npm run jwt:keys (Фаза 4) */
+  JWT_KEYS_DIR: z.string().min(1).default("infra/secrets/jwt"),
+  /** Каким ключом подписывать новые токены; по умолчанию — самым новым (kid сортируется как дата) */
+  JWT_ACTIVE_KID: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
+  /** Время жизни access-токена, с (по умолчанию 15 мин; для проверки обновления можно поставить 30) */
+  JWT_ACCESS_TTL_S: z.coerce.number().int().min(10).max(3600).default(900),
+  /** Окно терпимости: повтор уже погашенного refresh в течение N секунд — гонка вкладок, а не кража */
+  AUTH_REFRESH_GRACE_S: z.coerce.number().int().min(0).max(60).default(10),
+  /** Флаг Secure у refresh-cookie. Браузеры считают http://localhost безопасным контекстом, поэтому true работает и локально */
+  AUTH_COOKIE_SECURE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  /** Белый список заголовка Origin для refresh/logout (через запятую; * — любой поддомен) */
+  AUTH_ALLOWED_ORIGINS: z
+    .string()
+    .default("http://localhost:5173,http://*.localhost:5173")
+    .transform((s) =>
+      s
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean),
+    ),
+  /** Серверный секрет («перец») для HMAC кодов OTP и номеров водительских удостоверений */
+  AUTH_PEPPER: z.string().min(32, "Минимум 32 символа").optional(),
+  /** Фиксированный код OTP для ручных проверок и автотестов. В production запрещён (fail fast) */
+  DEV_OTP_FIXED: z
+    .string()
+    .regex(/^\d{6}$/, "Ровно 6 цифр")
+    .optional()
+    .or(z.literal("").transform(() => undefined)),
+  /** Глобальный бюджет «SMS в минуту» — защита кошелька от SMS pumping */
+  SMS_GLOBAL_PER_MIN: z.coerce.number().int().min(1).max(100_000).default(60),
+  /** Куда складывать загруженные документы водителей (вне git) */
+  UPLOADS_DIR: z.string().min(1).default("uploads"),
 });
+
+/** Пепер для dev/test, если AUTH_PEPPER не задан. В production такой «секрет» не принимается. */
+const DEV_PEPPER = "dev-only-pepper-do-not-use-in-production-0000";
 
 export type Config = {
   appEnv: "development" | "test" | "production";
@@ -77,6 +122,18 @@ export type Config = {
     timeoutMs: number;
     graphVersion: string;
   };
+  auth: {
+    keysDir: string;
+    activeKid: string | null;
+    accessTtlS: number;
+    refreshGraceS: number;
+    cookieSecure: boolean;
+    allowedOrigins: string[];
+    pepper: string;
+    devOtpFixed: string | null;
+    smsGlobalPerMin: number;
+  };
+  uploadsDir: string;
 };
 
 export class ConfigError extends Error {
@@ -97,6 +154,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError(issues);
   }
   const e = parsed.data;
+  // Опасные для production настройки: проверяем отдельно, чтобы сообщение было понятным
+  if (e.APP_ENV === "production") {
+    const issues: string[] = [];
+    if (e.DEV_OTP_FIXED) issues.push("DEV_OTP_FIXED: в production фиксированный код входа запрещён");
+    if (!e.AUTH_PEPPER) issues.push("AUTH_PEPPER: не задана (в production обязателен свой секрет)");
+    if (issues.length > 0) throw new ConfigError(issues);
+  }
   return {
     appEnv: e.APP_ENV,
     instanceId: e.INSTANCE_ID,
@@ -119,5 +183,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeoutMs: e.OSRM_TIMEOUT_MS,
       graphVersion: e.OSRM_GRAPH_VERSION,
     },
+    auth: {
+      keysDir: resolve(REPO_ROOT, e.JWT_KEYS_DIR),
+      activeKid: e.JWT_ACTIVE_KID ?? null,
+      accessTtlS: e.JWT_ACCESS_TTL_S,
+      refreshGraceS: e.AUTH_REFRESH_GRACE_S,
+      cookieSecure: e.AUTH_COOKIE_SECURE,
+      allowedOrigins: e.AUTH_ALLOWED_ORIGINS,
+      pepper: e.AUTH_PEPPER ?? DEV_PEPPER,
+      devOtpFixed: e.DEV_OTP_FIXED ?? null,
+      smsGlobalPerMin: e.SMS_GLOBAL_PER_MIN,
+    },
+    uploadsDir: resolve(REPO_ROOT, e.UPLOADS_DIR),
   };
 }

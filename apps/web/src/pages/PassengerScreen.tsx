@@ -3,7 +3,6 @@ import { distanceMeters } from "@taxi/geo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuotesQuery, useReverseGeocode, useSavedPlaces, useServiceAreas } from "../api/hooks";
 import { AddressSearchModal } from "../components/AddressSearchModal";
-import { DevUserSelect } from "../components/DevUserSelect";
 import { PinPickerOverlay } from "../components/PinPickerSheet";
 import { RoleLayout } from "../components/RoleLayout";
 import { SavedPlacesModal } from "../components/SavedPlacesModal";
@@ -169,10 +168,7 @@ function PassengerSheet({
 
   return (
     <div className="list">
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        <h2 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Куда едем?</h2>
-        <DevUserSelect filterRole="passenger" />
-      </div>
+      <h2 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Куда едем?</h2>
 
       {/* Поля «Откуда» и «Куда» */}
       <div className="route-fields">

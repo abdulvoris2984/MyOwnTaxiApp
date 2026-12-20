@@ -1,4 +1,5 @@
 import { useServiceAreas } from "../api/hooks";
+import { useDriverProfile } from "../api/identity";
 import { RoleLayout } from "../components/RoleLayout";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
@@ -12,8 +13,17 @@ function DriverSheet() {
   const areas = useServiceAreas().data?.features ?? [];
   const loc = useMapStore((s) => s.myLocation);
   const zone = loc ? findZone(areas, loc.lat, loc.lon) : undefined;
+  const vehicle = useDriverProfile().data?.vehicles.find((v) => v.isCurrent);
   return (
     <div className="list">
+      {vehicle && (
+        <div className="row">
+          <span>
+            <span className="plate">{vehicle.plateDisplay}</span> {vehicle.make} {vehicle.model}
+          </span>
+          <span className="badge badge--ok">профиль одобрен · {vehicle.vehicleClass}</span>
+        </div>
+      )}
       <button type="button" className="btn btn--accent" disabled style={{ justifyContent: "center", padding: 14 }}>
         Выйти на линию · Фаза 6
       </button>
