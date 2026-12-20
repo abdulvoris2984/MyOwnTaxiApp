@@ -1,5 +1,6 @@
 export * from "./common";
 export * from "./dev";
+export * from "./dispatch";
 export * from "./drivers";
 export * from "./geo";
 export * from "./geocoding";

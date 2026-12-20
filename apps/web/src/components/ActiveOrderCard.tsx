@@ -2,6 +2,7 @@ import type { CancelReason, OrderDto } from "@taxi/contracts";
 import { useState } from "react";
 import { CANCEL_REASON_LABELS, useCancelPassengerOrder } from "../api/orders";
 import { formatMoneyMinor } from "../lib/money";
+import { useRealtimeEvent } from "../realtime/RealtimeProvider";
 
 const STATUS_TITLES: Record<OrderDto["status"], string> = {
   searching: "Ищем ближайшую машину…",
@@ -18,6 +19,14 @@ export function ActiveOrderCard({ order, onNewTrip }: { order: OrderDto; onNewTr
   const cancel = useCancelPassengerOrder();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [reason, setReason] = useState<CancelReason>("changed_plans");
+  const [searchProgress, setSearchProgress] = useState<{ round: number; radiusM: number } | null>(null);
+
+  useRealtimeEvent("order.search.progress", (raw) => {
+    const p = raw as { orderId?: string; round?: number; radiusM?: number };
+    if (p.orderId === order.id && typeof p.round === "number" && typeof p.radiusM === "number") {
+      setSearchProgress({ round: p.round, radiusM: p.radiusM });
+    }
+  });
 
   const canCancel =
     order.status === "searching" || order.status === "driver_assigned" || order.status === "driver_arrived";
@@ -37,6 +46,14 @@ export function ActiveOrderCard({ order, onNewTrip }: { order: OrderDto; onNewTr
           {order.status}
         </span>
       </div>
+
+      {order.status === "searching" && searchProgress && (
+        <div className="muted mono" style={{ fontSize: "var(--text-xs)" }}>
+          {searchProgress.round > 1
+            ? `Расширяем поиск: раунд ${searchProgress.round}, радиус ${(searchProgress.radiusM / 1000).toFixed(1)} км`
+            : `Ищем машину рядом: радиус ${(searchProgress.radiusM / 1000).toFixed(1)} км`}
+        </div>
+      )}
 
       {order.driver && order.vehicle && (
         <div className="card list" style={{ gap: 4 }}>

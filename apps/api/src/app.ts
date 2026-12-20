@@ -7,6 +7,7 @@ import swaggerUi from "@fastify/swagger-ui";
 import { jsonSchemaTransform } from "fastify-type-provider-zod";
 import type { AppDeps } from "./deps";
 import { registerDevRoutes } from "./modules/dev/routes";
+import { DispatchService, registerDispatchRoutes } from "./modules/dispatch";
 import { GeocodingGateway } from "./modules/geo";
 import { registerGeoRoutes } from "./modules/geo/routes";
 import { registerHealthRoutes } from "./modules/health/routes";
@@ -47,6 +48,7 @@ export async function buildApp(deps: AppDeps) {
   const realtime = deps.realtime ?? new RealtimeService(deps, auth, drivers);
   const tracking = deps.tracking ?? new TrackingService(deps, drivers, routing);
   const orders = deps.orders ?? new OrderService(deps, drivers, realtime, tracking);
+  const dispatch = deps.dispatch ?? new DispatchService(deps, orders, routing, realtime, tracking);
   const fullDeps: AppDeps = {
     ...deps,
     geocoding,
@@ -59,6 +61,7 @@ export async function buildApp(deps: AppDeps) {
     realtime,
     tracking,
     orders,
+    dispatch,
   };
 
   // Интеграция Фазы 6: карточки тарифов показывают ETA ближайшей машины, а WS принимает GPS и подписки карты
@@ -112,8 +115,10 @@ export async function buildApp(deps: AppDeps) {
   app.addHook("onListen", async () => {
     await realtime.attach(app.server);
     orders.startBackgroundWorkers();
+    dispatch.startBackgroundWorkers();
   });
   app.addHook("onClose", async () => {
+    await dispatch.stop();
     await orders.stop();
     await tracking.stop();
     await realtime.gracefulShutdown();
@@ -163,6 +168,7 @@ export async function buildApp(deps: AppDeps) {
   registerRealtimeRoutes(app, fullDeps, realtime);
   registerTrackingRoutes(app, fullDeps, tracking);
   registerOrderRoutes(app, fullDeps, orders);
+  registerDispatchRoutes(app, fullDeps);
   if (!isProduction)
     registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking, orders });
 

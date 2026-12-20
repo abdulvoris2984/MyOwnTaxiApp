@@ -29,6 +29,9 @@ type SimControl = {
   outlierProb: number;
   dropoutProb: number;
   paused: boolean;
+  acceptProb: number;
+  ignoreProb: number;
+  lateAcceptProb: number;
 };
 
 type BotState = {
@@ -58,6 +61,9 @@ const control: SimControl = {
   outlierProb: 0.01,
   dropoutProb: 0.02,
   paused: false,
+  acceptProb: 0.8,
+  ignoreProb: 0.05,
+  lateAcceptProb: 0.02,
 };
 
 const bots = new Map<string, BotState>();
@@ -154,6 +160,31 @@ async function spawnBot(driverId: string, seed: number): Promise<BotState> {
     virtualMs: Date.now(),
     sentPoints: 0,
   };
+  socket.on("offer.created", (env: { payload?: { offerId?: string } } | { offerId?: string }) => {
+    const offerId =
+      "payload" in env && env.payload?.offerId ? env.payload.offerId : "offerId" in env ? env.offerId : undefined;
+    if (!offerId) return;
+    const roll = bot.rng.next();
+    if (roll < control.ignoreProb) return; // Молчим — проверяем таймаут
+    const willAccept = bot.rng.next() < control.acceptProb;
+    const late = bot.rng.next() < control.lateAcceptProb;
+    const delayMs = late ? 17_500 : Math.round(bot.rng.range(1000, 6000));
+    setTimeout(() => {
+      const url = willAccept
+        ? `${API_URL}/api/v1/driver/offers/${offerId}/accept`
+        : `${API_URL}/api/v1/driver/offers/${offerId}/decline`;
+      void fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${bot.accessToken}`,
+          origin: DRIVER_ORIGIN,
+        },
+        body: willAccept ? undefined : JSON.stringify({ reason: "too_far" }),
+      }).catch(() => undefined);
+    }, delayMs);
+  });
+
   bots.set(bot.id, bot);
   return bot;
 }

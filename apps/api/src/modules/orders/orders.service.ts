@@ -441,7 +441,13 @@ export class OrderService {
         }
 
         const queues: string[] = [];
-        if (decision.nextStatus === "searching") queues.push("dispatch");
+        if (
+          decision.nextStatus === "searching" ||
+          decision.nextStatus === "cancelled" ||
+          decision.nextStatus === "no_drivers_found"
+        ) {
+          queues.push("dispatch");
+        }
 
         await insertOutboxEvent(q, {
           aggregateType: "order",
@@ -711,6 +717,11 @@ export class OrderService {
       listOutboxForAggregate(this.deps.sql, orderId),
     ]);
     return { order: toOrderDto(row), events, outbox };
+  }
+
+  async getOrderById(orderId: string): Promise<OrderDto | null> {
+    const row = await findOrderById(this.deps.sql, orderId);
+    return row ? toOrderDto(row) : null;
   }
 
   async getOrderRowForDispatch(orderId: string): Promise<OrderRow | null> {

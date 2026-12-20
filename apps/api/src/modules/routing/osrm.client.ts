@@ -136,7 +136,11 @@ export interface RoutingProvider {
     approach: ApproachMode;
     overview?: "full" | "simplified";
   }): Promise<RawOsrmRouteResult>;
-  table(sources: readonly LatLon[], destinations: readonly LatLon[]): Promise<RawOsrmTableResult>;
+  table(
+    sources: readonly LatLon[],
+    destinations: readonly LatLon[],
+    sourceBearings?: ReadonlyArray<number | null>,
+  ): Promise<RawOsrmTableResult>;
 }
 
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
@@ -349,13 +353,24 @@ export class OsrmClient implements RoutingProvider {
     };
   }
 
-  async table(sources: readonly LatLon[], destinations: readonly LatLon[]): Promise<RawOsrmTableResult> {
+  async table(
+    sources: readonly LatLon[],
+    destinations: readonly LatLon[],
+    sourceBearings?: ReadonlyArray<number | null>,
+  ): Promise<RawOsrmTableResult> {
     const all = [...sources, ...destinations];
     const coords = all.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(";");
     const url = new URL(`${this.baseUrl}/table/v1/driving/${coords}`);
     url.searchParams.set("sources", sources.map((_, i) => String(i)).join(";"));
     url.searchParams.set("destinations", destinations.map((_, i) => String(sources.length + i)).join(";"));
     url.searchParams.set("annotations", "duration,distance");
+    if (sourceBearings && sourceBearings.length === sources.length) {
+      const srcPart = sourceBearings.map((b) =>
+        typeof b === "number" && Number.isFinite(b) ? `${Math.round(((b % 360) + 360) % 360)},45` : "",
+      );
+      const dstPart = destinations.map(() => "");
+      url.searchParams.set("bearings", [...srcPart, ...dstPart].join(";"));
+    }
 
     const data = await this.fetchOsrmJson<OsrmTablePayload>(url, Math.round(this.timeoutMs * 1.5));
     return {

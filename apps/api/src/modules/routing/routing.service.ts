@@ -342,6 +342,19 @@ export class RoutingService {
     };
   }
 
+  async computeEtaToPickup(
+    sources: readonly LatLon[],
+    pickup: LatLon,
+    sourceBearings?: ReadonlyArray<number | null>,
+  ): Promise<Array<{ durationS: number | null; distanceM: number | null }>> {
+    if (sources.length === 0) return [];
+    const matrix = await this.provider.table(sources, [pickup], sourceBearings);
+    return sources.map((_, idx) => ({
+      durationS: matrix.durationsS[idx]?.[0] ?? null,
+      distanceM: matrix.distancesM[idx]?.[0] ?? null,
+    }));
+  }
+
   async computeTable(body: DevTableRequestBody): Promise<DevTableResponse> {
     const t0 = performance.now();
     const matrix = await this.provider.table(body.sources, body.destinations);

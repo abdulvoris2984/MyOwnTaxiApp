@@ -118,6 +118,7 @@ export class OutboxRelay {
   private paused = false;
   private publishedTotal = 0;
   private queueConsumers: OutboxQueueConsumer[] = [];
+  private activeBatch: Promise<number> | null = null;
 
   constructor(
     private readonly deps: { sql: Sql; redis: Redis; clock: Clock; log: Logger; instanceId: string },
@@ -166,6 +167,20 @@ export class OutboxRelay {
 
   /** Немедленная прогонка пачки (для тестов и сразу после коммита). */
   async processBatch(limit = 50): Promise<number> {
+    if (this.paused) return 0;
+    if (this.activeBatch) {
+      await this.activeBatch.catch(() => 0);
+    }
+    const run = this.runBatchOnce(limit);
+    this.activeBatch = run;
+    try {
+      return await run;
+    } finally {
+      if (this.activeBatch === run) this.activeBatch = null;
+    }
+  }
+
+  private async runBatchOnce(limit: number): Promise<number> {
     if (this.paused) return 0;
     const now = this.deps.clock.now();
     let published = 0;

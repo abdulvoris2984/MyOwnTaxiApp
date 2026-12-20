@@ -48,6 +48,12 @@
 | `lock:job:sweeper:drivers` / `lock:job:partitions` | String (UUIDv7-токен) | 5 с / 60 с | `platform/jobs/lease.ts` | уборщик протухших водителей и обслуживание суточных партиций БД | аренда освободится по TTL |
 | `lock:job:outbox-relay` | String (UUIDv7-токен) | 5 с (`SET NX PX`, снимается Lua) | `modules/orders/outbox.ts` | единственный ретранслятор `orders.outbox` в кластере | другой инстанс перехватит релей через ≤ 5 с; события лежат в PostgreSQL |
 | `bull:order-timeouts:*` | структуры BullMQ (ZSET отложенных, списки, хеши) | управляется BullMQ | `modules/orders/orders.service.ts` | отложенный таймер поиска водителя (`jobId = orderId`, 5 мин) | заказ останется в `searching` до ручной отмены или перепостановки таймера |
+| `lock:dispatch:order:{orderId}` | String (UUIDv7-токен) | 30 с (`SET NX PX`, снимается Lua compare-and-delete) | `modules/dispatch/lua.ts` | не запускать два шага диспетчера на один заказ одновременно | аренда освободится по TTL; корректность защищена PostgreSQL и fencing |
+| `fence:dispatch:{orderId}` | String (монотонный счётчик `INCR`) | 24 ч | `modules/dispatch/lua.ts` | fencing tokens: `UPDATE dispatch_sessions ... WHERE fence <= $fence` отсекает «уснувшие» воркеры | начнётся заново, но `dispatch_sessions.fence` в PG защищает активные сессии |
+| `drv:offer-cooldown:{driverId}` | String (`"1"`) | 0–120 с (настраивается) | `modules/dispatch/dispatch.service.ts` | опциональная пауза после отклонения оффера | водитель просто получит следующий оффер чуть раньше |
+| `dispatch:metrics:{yyyymmddHHMM}` | Hash (`offers`, `accepted`, `declined`, `expired`, `assigned`, `noDrivers`) | 48 ч | `modules/dispatch/dispatch.service.ts` | оперативные счётчики диспетчеризации по минутам | точные метрики пересчитываются из `dispatch.offers` и `dispatch.dispatch_sessions` |
+| `lock:job:reconciler:dispatch` | String (UUIDv7-токен) | 10 с | `modules/dispatch/dispatch.service.ts` | единственный сверщик Redis ↔ PostgreSQL в кластере | аренда освободится через ≤ 10 с |
+| `bull:dispatch:*` / `bull:offer-timeouts:*` | структуры BullMQ | управляется BullMQ | `modules/dispatch/dispatch.service.ts` | очередь шагов сессий и отложенные таймауты офферов (`jobId = offerId`) | сверщик `DispatchService.reconcile` истечёт сиротские офферы и возобновит активные сессии |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

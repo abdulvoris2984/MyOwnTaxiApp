@@ -2,6 +2,7 @@ import { RouteResponse } from "@taxi/contracts";
 import { RouteFollower } from "@taxi/sim-core";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api/client";
+import { useCurrentOffer } from "../api/dispatch";
 import { useServiceAreas } from "../api/hooks";
 import { useDriverProfile } from "../api/identity";
 import { useActiveDriverOrder, useDriverOrderAction } from "../api/orders";
@@ -13,6 +14,7 @@ import {
   useStartShift,
   useTakeoverShift,
 } from "../api/tracking";
+import { DriverOfferOverlay } from "../components/DriverOfferOverlay";
 import { RoleLayout } from "../components/RoleLayout";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
@@ -42,6 +44,7 @@ function DriverSheet() {
   const vehicle = useDriverProfile().data?.vehicles.find((v) => v.isCurrent);
 
   const stateQuery = useDriverState(true);
+  const currentOfferQuery = useCurrentOffer(true);
   const activeOrderQuery = useActiveDriverOrder(true);
   const orderAction = useDriverOrderAction();
   const startShift = useStartShift();
@@ -67,6 +70,26 @@ function DriverSheet() {
 
   useRealtimeEvent("order.status.changed", () => {
     void activeOrderQuery.refetch();
+    void stateQuery.refetch();
+  });
+
+  useRealtimeEvent("offer.created", () => {
+    void currentOfferQuery.refetch();
+    void stateQuery.refetch();
+  });
+
+  useRealtimeEvent("offer.cancelled", (raw) => {
+    const p = raw as { reason?: string };
+    pushToast({
+      kind: "info",
+      title:
+        p.reason === "expired"
+          ? "Время оффера вышло"
+          : p.reason === "order_cancelled"
+            ? "Пассажир отменил заказ"
+            : "Оффер снят",
+    });
+    void currentOfferQuery.refetch();
     void stateQuery.refetch();
   });
 
@@ -178,6 +201,8 @@ function DriverSheet() {
           вождение.
         </div>
       )}
+
+      {currentOfferQuery.data?.offer && <DriverOfferOverlay offer={currentOfferQuery.data.offer} />}
 
       {activeOrderQuery.data?.order && (
         <div className="card list" style={{ gap: 8 }}>

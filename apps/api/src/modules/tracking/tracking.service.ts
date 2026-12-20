@@ -151,6 +151,7 @@ export class TrackingService {
   private batchTimer: ReturnType<typeof setInterval> | null = null;
   private densityTimer: ReturnType<typeof setInterval> | null = null;
   private staleTimer: ReturnType<typeof setInterval> | null = null;
+  private shiftEndedHooks: Array<(driverId: string, reason: ShiftEndReason) => void | Promise<void>> = [];
 
   // Скользящие метрики для /dev/tracking/stats
   private statsWindowStartMs = Date.now();
@@ -164,6 +165,10 @@ export class TrackingService {
     private readonly routing: RoutingService,
   ) {
     this.history = new LocationHistoryWriter(deps.sql, deps.log);
+  }
+
+  onShiftEnded(hook: (driverId: string, reason: ShiftEndReason) => void | Promise<void>): void {
+    this.shiftEndedHooks.push(hook);
   }
 
   private pseudonym(viewerSid: string, driverId: string): string {
@@ -524,6 +529,12 @@ export class TrackingService {
       shiftId: open.id,
       at: now.toISOString(),
     });
+
+    for (const hook of this.shiftEndedHooks) {
+      await Promise.resolve(hook(driverId, endReason)).catch((err) =>
+        this.deps.log.warn({ err, driverId }, "ошибка обработчика закрытия смены"),
+      );
+    }
 
     return {
       shiftId: open.id,

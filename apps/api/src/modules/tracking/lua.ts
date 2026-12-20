@@ -62,7 +62,7 @@ local status = vals[1]
 local prevDeviceTs = tonumber(vals[2] or "0")
 local prevCell = vals[3] or ""
 
-if not status or (status ~= "online" and status ~= "paused" and status ~= "stale" and status ~= "assigned" and status ~= "on_trip") then
+if not status or (status ~= "online" and status ~= "paused" and status ~= "stale" and status ~= "offered" and status ~= "assigned" and status ~= "on_trip") then
   return {"NOT_ONLINE", prevCell, newCell, status or "offline"}
 end
 
