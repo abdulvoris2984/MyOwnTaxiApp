@@ -2,6 +2,7 @@ import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 import type { GeocodingGateway } from "./modules/geo";
 import type { AuthService, DriversService, JwtKeyStore, SmsSender } from "./modules/identity";
+import type { OrderService } from "./modules/orders";
 import type { PricingService } from "./modules/pricing";
 import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
@@ -36,4 +37,5 @@ export type AppDeps = {
   drivers?: DriversService;
   realtime?: RealtimeService;
   tracking?: TrackingService;
+  orders?: OrderService;
 };

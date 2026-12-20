@@ -1,12 +1,17 @@
-import type { CreateQuotesResponse, SavedPlace } from "@taxi/contracts";
+import { useQueryClient } from "@tanstack/react-query";
+import type { CreateQuotesResponse, OrderDto, QuoteOption, SavedPlace } from "@taxi/contracts";
 import { distanceMeters } from "@taxi/geo";
+import { useMachine } from "@xstate/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuotesQuery, useReverseGeocode, useSavedPlaces, useServiceAreas } from "../api/hooks";
+import { useActivePassengerOrder, useCreateOrder } from "../api/orders";
+import { ActiveOrderCard } from "../components/ActiveOrderCard";
 import { AddressSearchModal } from "../components/AddressSearchModal";
 import { PinPickerOverlay } from "../components/PinPickerSheet";
 import { RoleLayout } from "../components/RoleLayout";
 import { SavedPlacesModal } from "../components/SavedPlacesModal";
 import { TariffCards } from "../components/TariffCards";
+import { orderFlowMachine } from "../machines/orderFlow";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
 import { NearbyCarsLayer } from "../map/layers/NearbyCarsLayer";
@@ -16,6 +21,7 @@ import { TripPointsLayer } from "../map/layers/TripPointsLayer";
 import { MapControls } from "../map/MapControls";
 import { GeoBanner, GeolocationWatcher, MapScreen } from "../map/MapScreen";
 import { findZone } from "../map/zone";
+import { useRealtimeEvent } from "../realtime/RealtimeProvider";
 import { useAppStore } from "../stores/app";
 import { useMapStore } from "../stores/map";
 import { type DraftPoint, useTripDraftStore } from "../stores/trip-draft";
@@ -114,12 +120,22 @@ function LocationStatus() {
 }
 
 function PassengerSheet({
+  activeOrder,
+  onOrderOption,
+  orderPending,
+  orderError,
+  onNewTrip,
   quotes,
   quotesLoading,
   quotesFetching,
   quotesError,
   onRefreshQuotes,
 }: {
+  activeOrder: OrderDto | null;
+  onOrderOption: (option: QuoteOption) => void;
+  orderPending: boolean;
+  orderError: string | null;
+  onNewTrip: () => void;
   quotes: CreateQuotesResponse | undefined;
   quotesLoading: boolean;
   quotesFetching: boolean;
@@ -139,6 +155,15 @@ function PassengerSheet({
 
   const home = saved.find((s) => s.kind === "home");
   const work = saved.find((s) => s.kind === "work");
+
+  if (activeOrder) {
+    return (
+      <div className="list">
+        <ActiveOrderCard order={activeOrder} onNewTrip={onNewTrip} />
+        <LocationStatus />
+      </div>
+    );
+  }
 
   const tripDistanceM = pickup && dropoff ? distanceMeters(pickup.location, dropoff.location) : null;
   const tooClose = tripDistanceM !== null && tripDistanceM < MIN_TRIP_DISTANCE_M;
@@ -281,8 +306,16 @@ function PassengerSheet({
         </div>
       )}
 
+      {orderError && <div className="alert alert--danger">{orderError}</div>}
+
       {quotes && !tooClose && !pickupOutOfZone && (
-        <TariffCards quotes={quotes} isFetching={quotesFetching} onRequestRefresh={onRefreshQuotes} />
+        <TariffCards
+          quotes={quotes}
+          isFetching={quotesFetching}
+          onRequestRefresh={onRefreshQuotes}
+          onOrder={onOrderOption}
+          orderPending={orderPending}
+        />
       )}
 
       <LocationStatus />
@@ -290,8 +323,9 @@ function PassengerSheet({
   );
 }
 
-export function PassengerScreen() {
+function PassengerScreenInner() {
   const theme = useAppStore((s) => s.theme);
+  const qc = useQueryClient();
   const areas = useServiceAreas().data?.features ?? [];
   const pickup = useTripDraftStore((s) => s.pickup);
   const dropoff = useTripDraftStore((s) => s.dropoff);
@@ -300,11 +334,91 @@ export function PassengerScreen() {
   const selectedRouteId = useTripDraftStore((s) => s.selectedRouteId);
   const setSelectedRouteId = useTripDraftStore((s) => s.setSelectedRouteId);
 
+  const [orderState, sendOrder] = useMachine(orderFlowMachine);
+  const activeOrderQuery = useActivePassengerOrder();
+  const createOrder = useCreateOrder();
+
+  useEffect(() => {
+    const serverOrder = activeOrderQuery.data?.order ?? null;
+    if (serverOrder) {
+      sendOrder({ type: "SYNC", order: serverOrder });
+      return;
+    }
+    if (
+      activeOrderQuery.data &&
+      orderState.context.order &&
+      orderState.context.order.status !== "completed" &&
+      orderState.context.order.status !== "cancelled" &&
+      orderState.context.order.status !== "no_drivers_found"
+    ) {
+      sendOrder({ type: "SYNC", order: null });
+    }
+  }, [activeOrderQuery.data, orderState.context.order, sendOrder]);
+
+  useRealtimeEvent("order.status.changed", (raw) => {
+    const payload = raw as {
+      orderId?: string;
+      version?: number;
+      status?: OrderDto["status"];
+      driver?: OrderDto["driver"];
+      vehicle?: OrderDto["vehicle"];
+    };
+    const current = orderState.context.order;
+    if (current && payload.orderId === current.id && payload.status && typeof payload.version === "number") {
+      sendOrder({
+        type: "SERVER_EVENT",
+        order: {
+          ...current,
+          status: payload.status,
+          version: payload.version,
+          ...(payload.driver ? { driver: payload.driver } : {}),
+          ...(payload.vehicle ? { vehicle: payload.vehicle } : {}),
+        },
+      });
+    }
+    void qc.invalidateQueries({ queryKey: ["orders", "active"] });
+    void qc.invalidateQueries({ queryKey: ["orders", "history"] });
+  });
+
+  const handleOrderOption = useCallback(
+    (option: QuoteOption) => {
+      sendOrder({ type: "BEGIN_CREATE" });
+      createOrder.mutate(
+        {
+          idempotencyKey: orderState.context.idempotencyKey,
+          body: {
+            quoteId: option.quoteId,
+            pickupEntrance: pickup?.entrance ?? undefined,
+            pickupComment: pickup?.driverComment ?? undefined,
+            paymentMethod: "cash",
+          },
+        },
+        {
+          onSuccess: (res) => {
+            sendOrder({ type: "SYNC", order: res.order });
+          },
+          onError: (err) => {
+            sendOrder({ type: "CREATE_FAILED", error: err.message });
+          },
+        },
+      );
+    },
+    [createOrder, orderState.context.idempotencyKey, pickup, sendOrder],
+  );
+
+  const handleNewTrip = useCallback(() => {
+    sendOrder({ type: "RESET" });
+    void qc.invalidateQueries({ queryKey: ["orders", "active"] });
+  }, [qc, sendOrder]);
+
+  const activeOrder = orderState.context.order;
+
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const requestRefresh = useCallback(() => setRefreshEpoch((n) => n + 1), []);
 
   const canQuote = Boolean(
-    pickup &&
+    !activeOrder &&
+      pickup &&
       dropoff &&
       pickup.inServiceArea &&
       distanceMeters(pickup.location, dropoff.location) >= MIN_TRIP_DISTANCE_M,
@@ -322,42 +436,53 @@ export function PassengerScreen() {
   const isApprox = Boolean(activeQuotes?.options[0]?.approximate);
 
   return (
+    <MapScreen cameraKey="passenger" theme={theme}>
+      <GeolocationWatcher />
+      <GpsPickupAutofill />
+      <ServiceAreaLayer areas={areas} />
+      <NearbyCarsLayer />
+      <RouteLayer
+        route={activeQuotes?.route ?? null}
+        approximate={isApprox}
+        userPickup={pickup?.userPoint ?? pickup?.location ?? null}
+        userDropoff={dropoff?.userPoint ?? dropoff?.location ?? null}
+        fitToRoute={mode === "idle" && Boolean(activeQuotes)}
+        onSelectAlternative={setSelectedRouteId}
+      />
+      <MyLocationLayer />
+      <TripPointsLayer pickup={pickup} dropoff={dropoff} fitWhenBoth={mode === "idle" && !activeQuotes} />
+      <MapControls />
+      <GeoBanner />
+
+      {mode === "pin" && activeField ? (
+        <PinPickerOverlay field={activeField} areas={areas} />
+      ) : (
+        <BottomSheet initialSnap={activeQuotes || activeOrder ? 1 : 1}>
+          <PassengerSheet
+            activeOrder={activeOrder}
+            onOrderOption={handleOrderOption}
+            orderPending={createOrder.isPending || orderState.matches("creatingOrder")}
+            orderError={orderState.context.error}
+            onNewTrip={handleNewTrip}
+            quotes={activeQuotes}
+            quotesLoading={canQuote && quotesQuery.isLoading}
+            quotesFetching={quotesQuery.isFetching}
+            quotesError={canQuote && quotesQuery.error instanceof Error ? quotesQuery.error : null}
+            onRefreshQuotes={requestRefresh}
+          />
+        </BottomSheet>
+      )}
+
+      {mode === "search" && activeField && <AddressSearchModal field={activeField} areas={areas} />}
+      {mode === "places" && <SavedPlacesModal />}
+    </MapScreen>
+  );
+}
+
+export function PassengerScreen() {
+  return (
     <RoleLayout screen="passenger" fullBleed>
-      <MapScreen cameraKey="passenger" theme={theme}>
-        <GeolocationWatcher />
-        <GpsPickupAutofill />
-        <ServiceAreaLayer areas={areas} />
-        <NearbyCarsLayer />
-        <RouteLayer
-          route={activeQuotes?.route ?? null}
-          approximate={isApprox}
-          userPickup={pickup?.userPoint ?? pickup?.location ?? null}
-          userDropoff={dropoff?.userPoint ?? dropoff?.location ?? null}
-          fitToRoute={mode === "idle" && Boolean(activeQuotes)}
-          onSelectAlternative={setSelectedRouteId}
-        />
-        <MyLocationLayer />
-        <TripPointsLayer pickup={pickup} dropoff={dropoff} fitWhenBoth={mode === "idle" && !activeQuotes} />
-        <MapControls />
-        <GeoBanner />
-
-        {mode === "pin" && activeField ? (
-          <PinPickerOverlay field={activeField} areas={areas} />
-        ) : (
-          <BottomSheet initialSnap={activeQuotes ? 1 : 1}>
-            <PassengerSheet
-              quotes={activeQuotes}
-              quotesLoading={canQuote && quotesQuery.isLoading}
-              quotesFetching={quotesQuery.isFetching}
-              quotesError={canQuote && quotesQuery.error instanceof Error ? quotesQuery.error : null}
-              onRefreshQuotes={requestRefresh}
-            />
-          </BottomSheet>
-        )}
-
-        {mode === "search" && activeField && <AddressSearchModal field={activeField} areas={areas} />}
-        {mode === "places" && <SavedPlacesModal />}
-      </MapScreen>
+      <PassengerScreenInner />
     </RoleLayout>
   );
 }

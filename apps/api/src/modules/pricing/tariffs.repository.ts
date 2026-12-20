@@ -346,3 +346,141 @@ export async function findQuoteForUser(sql: Sql, userId: string, quoteId: string
   `;
   return row ?? null;
 }
+
+export type ConsumedQuoteSnapshot = {
+  id: string;
+  userId: string;
+  serviceAreaId: string;
+  vehicleClass: string;
+  tariffId: string;
+  pickup: { lat: number; lon: number };
+  pickupSnapped: { lat: number; lon: number };
+  pickupTitle: string | null;
+  dropoff: { lat: number; lon: number };
+  dropoffSnapped: { lat: number; lon: number };
+  dropoffTitle: string | null;
+  routeDistanceM: number;
+  routeDurationS: number;
+  routePolyline6: string;
+  surgeMultiplier: number;
+  priceMinor: bigint;
+  currency: string;
+  breakdown: Record<string, unknown>;
+  approximate: boolean;
+  expiresAt: Date;
+};
+
+/**
+ * Атомарное погашение quote внутри транзакции создания заказа (ADR 0016 / Фаза 7):
+ * - не найден или чужой → NOT_FOUND (404);
+ * - approximate → QUOTE_NOT_ORDERABLE (422);
+ * - просрочен → QUOTE_EXPIRED (410);
+ * - уже погашен → QUOTE_EXPIRED (410) / конфликт.
+ */
+export async function consumeQuoteInTx(
+  tx: Sql,
+  input: { quoteId: string; userId: string; now: Date },
+): Promise<
+  | { ok: true; quote: ConsumedQuoteSnapshot }
+  | { ok: false; code: "QUOTE_NOT_FOUND" | "QUOTE_EXPIRED" | "QUOTE_NOT_ORDERABLE" }
+> {
+  type RawQuote = {
+    id: string;
+    userId: string;
+    serviceAreaId: string;
+    vehicleClass: string;
+    tariffId: string;
+    pickupLon: number;
+    pickupLat: number;
+    pickupSnappedLon: number;
+    pickupSnappedLat: number;
+    pickupTitle: string | null;
+    dropoffLon: number;
+    dropoffLat: number;
+    dropoffSnappedLon: number;
+    dropoffSnappedLat: number;
+    dropoffTitle: string | null;
+    routeDistanceM: number;
+    routeDurationS: number;
+    routePolyline6: string;
+    surgeMultiplier: string;
+    priceMinor: string;
+    currency: string;
+    breakdown: Record<string, unknown>;
+    approximate: boolean;
+    expiresAt: Date;
+    consumedAt: Date | null;
+  };
+
+  const [row] = await tx<RawQuote[]>`
+    select
+      id,
+      user_id as "userId",
+      service_area_id as "serviceAreaId",
+      vehicle_class as "vehicleClass",
+      tariff_id as "tariffId",
+      ST_X(pickup::geometry) as "pickupLon",
+      ST_Y(pickup::geometry) as "pickupLat",
+      ST_X(pickup_snapped::geometry) as "pickupSnappedLon",
+      ST_Y(pickup_snapped::geometry) as "pickupSnappedLat",
+      pickup_title as "pickupTitle",
+      ST_X(dropoff::geometry) as "dropoffLon",
+      ST_Y(dropoff::geometry) as "dropoffLat",
+      ST_X(dropoff_snapped::geometry) as "dropoffSnappedLon",
+      ST_Y(dropoff_snapped::geometry) as "dropoffSnappedLat",
+      dropoff_title as "dropoffTitle",
+      route_distance_m as "routeDistanceM",
+      route_duration_s as "routeDurationS",
+      route_polyline6 as "routePolyline6",
+      surge_multiplier::text as "surgeMultiplier",
+      price_minor::text as "priceMinor",
+      trim(currency) as currency,
+      breakdown,
+      approximate,
+      expires_at as "expiresAt",
+      consumed_at as "consumedAt"
+    from pricing.fare_quotes
+    where id = ${input.quoteId}::uuid and user_id = ${input.userId}::uuid
+    for update
+  `;
+
+  if (!row) return { ok: false, code: "QUOTE_NOT_FOUND" };
+  if (row.approximate) return { ok: false, code: "QUOTE_NOT_ORDERABLE" };
+  if (row.consumedAt !== null || row.expiresAt.getTime() <= input.now.getTime()) {
+    return { ok: false, code: "QUOTE_EXPIRED" };
+  }
+
+  const updated = await tx<{ id: string }[]>`
+    update pricing.fare_quotes
+    set consumed_at = ${input.now}
+    where id = ${input.quoteId}::uuid and consumed_at is null
+    returning id
+  `;
+  if (updated.length === 0) return { ok: false, code: "QUOTE_EXPIRED" };
+
+  return {
+    ok: true,
+    quote: {
+      id: row.id,
+      userId: row.userId,
+      serviceAreaId: row.serviceAreaId,
+      vehicleClass: row.vehicleClass,
+      tariffId: row.tariffId,
+      pickup: { lat: row.pickupLat, lon: row.pickupLon },
+      pickupSnapped: { lat: row.pickupSnappedLat, lon: row.pickupSnappedLon },
+      pickupTitle: row.pickupTitle,
+      dropoff: { lat: row.dropoffLat, lon: row.dropoffLon },
+      dropoffSnapped: { lat: row.dropoffSnappedLat, lon: row.dropoffSnappedLon },
+      dropoffTitle: row.dropoffTitle,
+      routeDistanceM: row.routeDistanceM,
+      routeDurationS: row.routeDurationS,
+      routePolyline6: row.routePolyline6,
+      surgeMultiplier: Number(row.surgeMultiplier),
+      priceMinor: BigInt(row.priceMinor),
+      currency: row.currency,
+      breakdown: row.breakdown,
+      approximate: row.approximate,
+      expiresAt: row.expiresAt,
+    },
+  };
+}

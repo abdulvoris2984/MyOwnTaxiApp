@@ -46,6 +46,8 @@
 | `eta:nearby:{class}:{h3r8}` | String (JSON `{etaS, count}`) | 10 с | `modules/tracking/tracking.service.ts` | `GET /drivers/nearby`, `POST /pricing/quotes` (`etaToPickupS`) | следующий запрос пересчитает через `GEOSEARCH` + OSRM `/table` |
 | `idemp:shift:{driverId}:{key}` | String (JSON `StartShiftResponse`) | 300 с | `modules/tracking/tracking.service.ts` | идемпотентный `POST /api/v1/driver/shifts` | повтор откроет новую смену с закрытием старой как `recovered` |
 | `lock:job:sweeper:drivers` / `lock:job:partitions` | String (UUIDv7-токен) | 5 с / 60 с | `platform/jobs/lease.ts` | уборщик протухших водителей и обслуживание суточных партиций БД | аренда освободится по TTL |
+| `lock:job:outbox-relay` | String (UUIDv7-токен) | 5 с (`SET NX PX`, снимается Lua) | `modules/orders/outbox.ts` | единственный ретранслятор `orders.outbox` в кластере | другой инстанс перехватит релей через ≤ 5 с; события лежат в PostgreSQL |
+| `bull:order-timeouts:*` | структуры BullMQ (ZSET отложенных, списки, хеши) | управляется BullMQ | `modules/orders/orders.service.ts` | отложенный таймер поиска водителя (`jobId = orderId`, 5 мин) | заказ останется в `searching` до ручной отмены или перепостановки таймера |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

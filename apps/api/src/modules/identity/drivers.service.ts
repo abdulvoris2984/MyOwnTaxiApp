@@ -141,6 +141,30 @@ export class DriversService {
     };
   }
 
+  /** Снимок водителя и машины для сохранения в заказ при назначении (ADR 0001). */
+  async getDriverSnapshotForOrder(userId: string): Promise<{
+    firstName: string;
+    vehicle: { id: string; make: string; model: string; color: string; plateDisplay: string; vehicleClass: string };
+  } | null> {
+    const [profile, vehicles] = await Promise.all([
+      findProfile(this.deps.sql, userId),
+      listVehicles(this.deps.sql, userId),
+    ]);
+    const current = vehicles.find((v) => v.isCurrent);
+    if (profile?.status !== "approved" || !current) return null;
+    return {
+      firstName: profile.firstName ?? "Водитель",
+      vehicle: {
+        id: current.id,
+        make: current.make,
+        model: current.model,
+        color: current.color,
+        plateDisplay: current.plateDisplay,
+        vehicleClass: current.vehicleClass,
+      },
+    };
+  }
+
   // --- Чтение ---
 
   private async assemble(sql: Sql, row: ProfileRow): Promise<DriverProfile> {

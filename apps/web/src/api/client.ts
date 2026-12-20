@@ -16,6 +16,8 @@ type RequestOptions<S extends z.ZodType> = {
   signal?: AbortSignal;
   /** Статусы, тело которых — нормальный ответ (например, 503 у /health/ready) */
   acceptStatus?: number[];
+  /** Дополнительные HTTP-заголовки (например, Idempotency-Key для POST /orders) */
+  headers?: Record<string, string>;
 };
 
 /** 401, после которого стоит обновить токен и повторить запрос один раз. */
@@ -89,6 +91,7 @@ export async function apiRequest<S extends z.ZodType>(path: string, opts: Reques
         "x-request-id": requestId,
         ...authHeader(),
         ...(opts.body === undefined ? {} : { "content-type": "application/json" }),
+        ...opts.headers,
       },
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       signal,

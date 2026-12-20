@@ -21,10 +21,14 @@ export function TariffCards({
   quotes,
   isFetching,
   onRequestRefresh,
+  onOrder,
+  orderPending = false,
 }: {
   quotes: CreateQuotesResponse;
   isFetching: boolean;
   onRequestRefresh: () => void;
+  onOrder?: (option: QuoteOption) => void;
+  orderPending?: boolean;
 }) {
   const selectedClass = useTripDraftStore((s) => s.selectedClass);
   const setSelectedClass = useTripDraftStore((s) => s.setSelectedClass);
@@ -61,12 +65,16 @@ export function TariffCards({
 
   const activeOption = quotes.options.find((o) => o.vehicleClass === selectedClass) ?? quotes.options[0];
 
-  function handleOrderStub() {
+  function handleOrderClick() {
     if (!activeOption?.orderable) return;
+    if (onOrder) {
+      onOrder(activeOption);
+      return;
+    }
     pushToast({
       kind: "info",
-      title: `Готов запрос заказа по quoteId (Фаза 7)`,
-      detail: `Тариф «${activeOption.title}» · quoteId=${activeOption.quoteId.slice(0, 13)}… (цена зафиксирована на сервере)`,
+      title: `Готов запрос заказа по quoteId`,
+      detail: `Тариф «${activeOption.title}» · quoteId=${activeOption.quoteId.slice(0, 13)}…`,
     });
   }
 
@@ -157,12 +165,14 @@ export function TariffCards({
         <button
           type="button"
           className="btn btn--accent order-cta"
-          disabled={!activeOption.orderable}
-          onClick={handleOrderStub}
+          disabled={!activeOption.orderable || orderPending}
+          onClick={handleOrderClick}
         >
-          {activeOption.orderable
-            ? `Заказать «${activeOption.title}» · ${formatMoneyMinor(activeOption.priceMinor, activeOption.currency)} (Фаза 7)`
-            : "Заказ недоступен — цена приблизительная (OSRM не отвечает)"}
+          {orderPending
+            ? "Создаём заказ…"
+            : activeOption.orderable
+              ? `Заказать «${activeOption.title}» · ${formatMoneyMinor(activeOption.priceMinor, activeOption.currency)}`
+              : "Заказ недоступен — цена приблизительная (OSRM не отвечает)"}
         </button>
       )}
 

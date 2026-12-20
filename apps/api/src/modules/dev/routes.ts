@@ -1,6 +1,7 @@
 import {
   AuthTokenResponse,
   DevAckDelayBody,
+  DevAssignOrderBody,
   DevCacheFlushResponse,
   DevForceOpenBody,
   DevGeoInspectQuery,
@@ -9,6 +10,7 @@ import {
   DevJobParams,
   DevJobRunResponse,
   DevLoginAsBody,
+  DevOutboxStatsResponse,
   DevProviderParams,
   DevRealtimeEmitBody,
   DevRealtimeEmitResponse,
@@ -28,8 +30,11 @@ import {
   FeatureFlagUpdate,
   type Instance,
   InstanceList,
+  OrderDto,
+  OrderIdParams,
   SmsInbox,
 } from "@taxi/contracts";
+import { z } from "zod";
 import type { AppDeps } from "../../deps";
 import { INSTANCE_KEY_PREFIX } from "../../platform/heartbeat";
 import type { App } from "../../platform/http";
@@ -44,6 +49,7 @@ import {
   toPublicUser,
 } from "../identity";
 import { requestContext, setRefreshCookie } from "../identity/http-helpers";
+import type { OrderService } from "../orders";
 import type { PricingService } from "../pricing";
 import type { RealtimeService } from "../realtime";
 import type { RoutingService } from "../routing";
@@ -61,9 +67,10 @@ export function registerDevRoutes(
     drivers: DriversService;
     realtime: RealtimeService;
     tracking: TrackingService;
+    orders: OrderService;
   },
 ): void {
-  const { geocoding, routing, pricing, drivers, realtime, tracking } = services;
+  const { geocoding, routing, pricing, drivers, realtime, tracking, orders } = services;
   const requireUser = createRequireUser(deps);
 
   app.get(
@@ -427,5 +434,69 @@ export function registerDevRoutes(
       },
     },
     async () => tracking.maintainPartitions(),
+  );
+
+  // --- Заказы и Outbox (Фаза 7) ---
+
+  app.post(
+    "/api/v1/dev/orders/:id/assign",
+    {
+      schema: {
+        tags: ["dev", "orders"],
+        summary: "Ручное назначение водителя на заказ (до автоматической диспетчеризации в Фазе 8)",
+        params: OrderIdParams,
+        body: DevAssignOrderBody,
+        response: { 200: z.object({ order: OrderDto }) },
+      },
+    },
+    async (req) => ({
+      order: await orders.assignDriver(req.params.id, req.body.driverId, { type: "admin", id: null }),
+    }),
+  );
+
+  app.get(
+    "/api/v1/dev/outbox/stats",
+    {
+      schema: {
+        tags: ["dev", "orders"],
+        summary: "Метрики transactional outbox (ожидающие, возраст старейшего, статус паузы)",
+        response: { 200: DevOutboxStatsResponse },
+      },
+    },
+    async () => orders.getOutboxStats(),
+  );
+
+  app.post(
+    "/api/v1/dev/outbox/pause",
+    { schema: { tags: ["dev", "orders"], summary: "Поставить ретранслятор outbox на паузу" } },
+    async () => {
+      orders.outbox.pause();
+      return orders.getOutboxStats();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/outbox/resume",
+    { schema: { tags: ["dev", "orders"], summary: "Снять паузу с ретранслятора outbox и доставить накопленное" } },
+    async () => {
+      orders.outbox.resume();
+      await orders.outbox.processBatch(50);
+      return orders.getOutboxStats();
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/orders/commit-delay",
+    {
+      schema: {
+        tags: ["dev", "orders"],
+        summary: "Искусственная задержка коммита OrderService (мс) для воспроизведения гонок",
+        body: z.object({ delayMs: z.number().int().min(0).max(10_000) }),
+      },
+    },
+    async (req) => {
+      orders.setDevCommitDelayMs(req.body.delayMs);
+      return { delayMs: req.body.delayMs };
+    },
   );
 }

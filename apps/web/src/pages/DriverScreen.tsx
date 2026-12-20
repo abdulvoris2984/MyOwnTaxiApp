@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api/client";
 import { useServiceAreas } from "../api/hooks";
 import { useDriverProfile } from "../api/identity";
+import { useActiveDriverOrder, useDriverOrderAction } from "../api/orders";
 import {
   useDriverState,
   useEndShift,
@@ -41,6 +42,8 @@ function DriverSheet() {
   const vehicle = useDriverProfile().data?.vehicles.find((v) => v.isCurrent);
 
   const stateQuery = useDriverState(true);
+  const activeOrderQuery = useActiveDriverOrder(true);
+  const orderAction = useDriverOrderAction();
   const startShift = useStartShift();
   const pauseShift = usePauseShift();
   const resumeShift = useResumeShift();
@@ -59,6 +62,11 @@ function DriverSheet() {
   const isOnline = status === "online" || status === "paused" || status === "stale";
 
   useRealtimeEvent("driver.status.changed", () => {
+    void stateQuery.refetch();
+  });
+
+  useRealtimeEvent("order.status.changed", () => {
+    void activeOrderQuery.refetch();
     void stateQuery.refetch();
   });
 
@@ -168,6 +176,107 @@ function DriverSheet() {
         <div className="alert alert--warn">
           Сервер не получал GPS больше 30 с — машина скрыта от пассажиров. Обновите позицию или включите ручное
           вождение.
+        </div>
+      )}
+
+      {activeOrderQuery.data?.order && (
+        <div className="card list" style={{ gap: 8 }}>
+          <div className="row">
+            <strong>Текущий заказ · {activeOrderQuery.data.order.status}</strong>
+            <span className="pill-badge mono">v{activeOrderQuery.data.order.version}</span>
+          </div>
+          <div className="muted" style={{ fontSize: "var(--text-xs)" }}>
+            A: {activeOrderQuery.data.order.pickup.title ?? "точка подачи"}
+            {activeOrderQuery.data.order.pickup.entrance
+              ? ` (подъезд ${activeOrderQuery.data.order.pickup.entrance})`
+              : ""}
+            <br />
+            B: {activeOrderQuery.data.order.dropoff.title ?? "точка назначения"}
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {activeOrderQuery.data.order.status === "driver_assigned" && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--accent"
+                  disabled={orderAction.isPending}
+                  onClick={() =>
+                    orderAction.mutate({
+                      orderId: activeOrderQuery.data?.order?.id ?? "",
+                      action: "arrive",
+                      body: {
+                        location: loc ? { lat: loc.lat, lon: loc.lon, accuracyM: loc.accuracyM } : undefined,
+                      },
+                    })
+                  }
+                >
+                  На месте
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={orderAction.isPending}
+                  onClick={() =>
+                    orderAction.mutate({
+                      orderId: activeOrderQuery.data?.order?.id ?? "",
+                      action: "cancel",
+                      body: { reason: "car_problem" },
+                    })
+                  }
+                >
+                  Отказаться
+                </button>
+              </>
+            )}
+            {activeOrderQuery.data.order.status === "driver_arrived" && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--accent"
+                  disabled={orderAction.isPending}
+                  onClick={() =>
+                    orderAction.mutate({
+                      orderId: activeOrderQuery.data?.order?.id ?? "",
+                      action: "start",
+                    })
+                  }
+                >
+                  Начать поездку
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={orderAction.isPending}
+                  onClick={() =>
+                    orderAction.mutate({
+                      orderId: activeOrderQuery.data?.order?.id ?? "",
+                      action: "no-show",
+                    })
+                  }
+                >
+                  Не вышел (5 мин)
+                </button>
+              </>
+            )}
+            {activeOrderQuery.data.order.status === "in_progress" && (
+              <button
+                type="button"
+                className="btn btn--accent"
+                disabled={orderAction.isPending}
+                onClick={() =>
+                  orderAction.mutate({
+                    orderId: activeOrderQuery.data?.order?.id ?? "",
+                    action: "complete",
+                    body: {
+                      location: loc ? { lat: loc.lat, lon: loc.lon, accuracyM: loc.accuracyM } : undefined,
+                    },
+                  })
+                }
+              >
+                Завершить поездку
+              </button>
+            )}
+          </div>
         </div>
       )}
 

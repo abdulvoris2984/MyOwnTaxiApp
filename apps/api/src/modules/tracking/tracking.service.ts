@@ -1056,6 +1056,42 @@ export class TrackingService {
 
   // --- Админка: все живые машины и 3 трека (сырой / Калман / OSRM /match) ---
 
+  /** Синхронизация статуса доступности водителя в Redis при назначении/завершении заказа (Фазы 7–9). */
+  async setDriverOrderStatus(
+    driverId: string,
+    nextStatus: DriverAvailabilityStatus,
+    orderId: string | null,
+  ): Promise<void> {
+    const state = parseHotState(await this.deps.redis.hgetall(driverStateKey(driverId)));
+    if (!state) return;
+    await runTransitionStatusLua(this.deps.redis, {
+      driverId,
+      area: state.area,
+      vehicleClass: state.vehicleClass,
+      expectedStatus: null,
+      nextStatus,
+      nowMs: this.deps.clock.now().getTime(),
+    });
+    if (orderId) {
+      await this.deps.redis.hset(driverStateKey(driverId), "orderId", orderId);
+      this.markDriverRemovedFromCells(driverId);
+    } else {
+      await this.deps.redis.hdel(driverStateKey(driverId), "orderId");
+      if (nextStatus === "online" && state.cellR9) {
+        this.markCellDirty({
+          driverId,
+          lat: state.lat,
+          lon: state.lon,
+          bearing: state.headingDeg,
+          speedMps: state.speedMps,
+          vehicleClass: state.vehicleClass,
+          ts: this.deps.clock.now().getTime(),
+          cellR8: h3ParentCell(state.cellR9, H3_VIEWPORT_RES),
+        });
+      }
+    }
+  }
+
   async getLiveDrivers(): Promise<AdminLiveDriversResponse> {
     const area = this.deps.config.serviceArea;
     const ids = await this.deps.redis.zrange(geoOnlineKey(area), 0, -1);

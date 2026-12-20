@@ -40,7 +40,11 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
   });
 
   afterAll(async () => {
-    await deps.sql`delete from pricing.fare_quotes where user_id in (${PASSENGER_1}::uuid, ${PASSENGER_2}::uuid)`;
+    await deps.sql`
+      delete from pricing.fare_quotes fq
+      where fq.user_id in (${PASSENGER_1}::uuid, ${PASSENGER_2}::uuid)
+        and not exists (select 1 from orders.orders o where o.quote_id = fq.id)
+    `;
     await deps.sql`delete from pricing.tariffs where version > 1`;
     await deps.sql`update pricing.tariffs set valid_to = null where version = 1`;
     await app.close();

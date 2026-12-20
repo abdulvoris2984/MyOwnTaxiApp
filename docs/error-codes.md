@@ -89,6 +89,17 @@
 | `DEVICE_NOT_ACTIVE` | WS `driver.location.rejected` | координаты присланы со старого устройства после перехвата смены (`/takeover`) |
 | `OUT_OF_ORDER` / `TELEPORT` / `LOW_ACCURACY` | WS `driver.location.rejected` | точка старше последней принятой, скачок > 70 м/с или `accuracyM > 100 м` |
 
+**Фаза 7 — заказы и идемпотентность** (ADR 0037–0042)
+
+| Код | HTTP | Когда |
+|---|---|---|
+| `IDEMPOTENCY_KEY_MISSING` | 400 | отсутствует заголовок `Idempotency-Key` при создании заказа (`POST /api/v1/orders`) |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | тот же `Idempotency-Key` повторно отправлен с другим телом запроса (`request_hash` не совпал) |
+| `QUOTE_NOT_ORDERABLE` | 422 | попытка создать заказ по приблизительной котировке (`approximate: true`) |
+| `ACTIVE_ORDER_EXISTS` | 409 | у пассажира уже есть незавершённый заказ (`details.orderId`) |
+| `DRIVER_BUSY` | 409 | у водителя уже есть активный заказ (защита частичного UNIQUE индекса) |
+| `TOO_FAR_FROM_PICKUP` | 422 | водитель нажал «На месте» дальше 150 м от точки подачи (`details.distanceM`) |
+
 Коды, которые видит только фронтенд (ошибки на стороне браузера, не сервера):
 
 | Код | Когда |

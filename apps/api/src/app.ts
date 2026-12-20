@@ -21,6 +21,7 @@ import {
 import { registerAuthRoutes } from "./modules/identity/auth.routes";
 import { MAX_DOCUMENT_BYTES, registerAdminRoutes, registerDriverRoutes } from "./modules/identity/drivers.routes";
 import { registerMetaRoutes } from "./modules/meta/routes";
+import { OrderService, registerOrderRoutes } from "./modules/orders";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
@@ -45,7 +46,20 @@ export async function buildApp(deps: AppDeps) {
   const drivers = deps.drivers ?? new DriversService(deps, new LocalFileStorage(deps.config.uploadsDir));
   const realtime = deps.realtime ?? new RealtimeService(deps, auth, drivers);
   const tracking = deps.tracking ?? new TrackingService(deps, drivers, routing);
-  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers, realtime, tracking };
+  const orders = deps.orders ?? new OrderService(deps, drivers, realtime, tracking);
+  const fullDeps: AppDeps = {
+    ...deps,
+    geocoding,
+    routing,
+    pricing,
+    jwtKeys,
+    sms,
+    auth,
+    drivers,
+    realtime,
+    tracking,
+    orders,
+  };
 
   // Интеграция Фазы 6: карточки тарифов показывают ETA ближайшей машины, а WS принимает GPS и подписки карты
   pricing.setNearestEtaLookup((lat, lon, vehicleClass) => tracking.getNearestEtaForPickup(lat, lon, vehicleClass));
@@ -97,8 +111,10 @@ export async function buildApp(deps: AppDeps) {
   // Подключаем Socket.IO к HTTP-серверу при реальном listen() (в app.inject-тестах лишних сокетов не создаётся)
   app.addHook("onListen", async () => {
     await realtime.attach(app.server);
+    orders.startBackgroundWorkers();
   });
   app.addHook("onClose", async () => {
+    await orders.stop();
     await tracking.stop();
     await realtime.gracefulShutdown();
   });
@@ -146,7 +162,9 @@ export async function buildApp(deps: AppDeps) {
   await registerAdminRoutes(app, fullDeps, drivers);
   registerRealtimeRoutes(app, fullDeps, realtime);
   registerTrackingRoutes(app, fullDeps, tracking);
-  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking });
+  registerOrderRoutes(app, fullDeps, orders);
+  if (!isProduction)
+    registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking, orders });
 
   return app;
 }
