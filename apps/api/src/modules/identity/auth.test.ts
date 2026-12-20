@@ -152,6 +152,10 @@ describe("Фаза 4: вход по телефону, сессии, ротаци
     expect(bad.statusCode).toBe(400);
     expect(errCode(bad)).toBe("PHONE_INVALID");
 
+    await deps.redis.del(
+      otpCooldownKey("+998900000101"),
+      otpDailyKey("+998900000101", clock.now().toISOString().slice(0, 10).replace(/-/g, "")),
+    );
     const known = await requestOtp("+998900000101"); // сидированный пассажир
     const unknown = await requestOtp(newPhone());
     expect(known.statusCode).toBe(202);

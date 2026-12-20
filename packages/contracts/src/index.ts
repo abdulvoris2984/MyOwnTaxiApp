@@ -8,6 +8,7 @@ export * from "./health";
 export * from "./identity";
 export * from "./meta";
 export * from "./orders";
+export * from "./payments";
 export * from "./plates";
 export * from "./pricing";
 export * from "./realtime";

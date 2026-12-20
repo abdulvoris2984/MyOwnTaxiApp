@@ -4,6 +4,7 @@ import type { DispatchService } from "./modules/dispatch";
 import type { GeocodingGateway } from "./modules/geo";
 import type { AuthService, DriversService, JwtKeyStore, SmsSender } from "./modules/identity";
 import type { OrderService } from "./modules/orders";
+import type { PaymentsService } from "./modules/payments";
 import type { PricingService } from "./modules/pricing";
 import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
@@ -42,4 +43,5 @@ export type AppDeps = {
   orders?: OrderService;
   dispatch?: DispatchService;
   trip?: TripService;
+  payments?: PaymentsService;
 };

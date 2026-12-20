@@ -6,6 +6,7 @@ import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/mo
 import { useRealtimeEvent } from "../realtime/RealtimeProvider";
 import { useToasts } from "../stores/toasts";
 import { TripChatBox } from "./TripChatBox";
+import { TripSummaryReceiptCard } from "./TripSummaryReceiptCard";
 
 const STATUS_TITLES: Record<OrderDto["status"], string> = {
   searching: "Ищем ближайшую машину…",
@@ -204,6 +205,8 @@ export function ActiveOrderCard({ order, onNewTrip }: { order: OrderDto; onNewTr
           </div>
         </div>
       )}
+
+      {order.status === "completed" && <TripSummaryReceiptCard orderId={order.id} currency={order.currency} />}
 
       {isTerminal && (
         <button type="button" className="btn btn--accent" onClick={onNewTrip}>

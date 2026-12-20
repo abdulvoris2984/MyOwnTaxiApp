@@ -353,6 +353,8 @@ describe("Фаза 3: живой OSRM по Ташкенту, версионир�
       paths: Record<string, Record<string, { requestBody?: unknown }>>;
     };
     for (const [path, methods] of Object.entries(openApi.paths)) {
+      // Добровольные чаевые, заявка на выплату водителя и возврат админа (Фаза 10) легитимно принимают amountMinor
+      if (path.endsWith("/tip") || path.endsWith("/payouts") || path.endsWith("/refund")) continue;
       for (const [, op] of Object.entries(methods)) {
         const serializedBody = JSON.stringify(op.requestBody ?? {});
         expect(serializedBody, `Маршрут ${path} не должен принимать цену от клиента`).not.toMatch(

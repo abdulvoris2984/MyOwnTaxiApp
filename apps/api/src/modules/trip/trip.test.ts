@@ -46,6 +46,7 @@ describe("Фаза 9: живое исполнение поездки (маршр
       { id: OUTSIDER, phone: "+998901110902", name: "Посторонний Ф9", roles: ["passenger"] },
       { id: DRV_1, phone: "+998901110911", name: "Водитель Ф9", roles: ["driver"] },
     ]) {
+      await deps.sql`delete from payments.payments where user_id in (select id from identity.users where phone_e164 = ${u.phone})`;
       await deps.sql`delete from identity.users where phone_e164 = ${u.phone}`;
       await deps.sql`
         insert into identity.users (id, display_name, phone_e164, status)
@@ -67,6 +68,7 @@ describe("Фаза 9: живое исполнение поездки (маршр
   }
 
   async function clean() {
+    if (!trip) return;
     trip.setPinEnabledDefault(false);
     await deps.sql`delete from orders.orders where passenger_id in (${PASS_1}::uuid, ${OUTSIDER}::uuid) or driver_id = ${DRV_1}::uuid`;
     await deps.sql`delete from tracking.driver_shifts where driver_id = ${DRV_1}::uuid`;
@@ -152,6 +154,7 @@ describe("Фаза 9: живое исполнение поездки (маршр
 
   afterAll(async () => {
     await clean();
+    await deps.sql`delete from payments.payments where user_id in (${PASS_1}::uuid, ${OUTSIDER}::uuid)`;
     await deps.sql`delete from pricing.fare_quotes where user_id = ${PASS_1}::uuid`;
     await deps.sql`delete from identity.vehicles where id = ${VEH_1}::uuid`;
     await deps.sql`delete from identity.driver_profiles where user_id = ${DRV_1}::uuid`;

@@ -398,7 +398,10 @@ export class DispatchService {
         }
       }
 
-      const excluded = new Set([...session.excludedDriverIds, ...orderExcluded]);
+      const blockedRows = await this.deps.sql<Array<{ driverId: string }>>`
+        select driver_id as "driverId" from dispatch.blocked_pairs where passenger_id = ${order.passengerId}::uuid
+      `;
+      const excluded = new Set([...session.excludedDriverIds, ...orderExcluded, ...blockedRows.map((r) => r.driverId)]);
       const roundIdx = Math.min(session.round - 1, this.config.radiiM.length - 1);
       const radiusM = this.config.radiiM[roundIdx] ?? 5000;
 

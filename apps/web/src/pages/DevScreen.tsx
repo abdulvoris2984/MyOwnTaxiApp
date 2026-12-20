@@ -20,10 +20,11 @@ import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/mo
 import { useToasts } from "../stores/toasts";
 import { DevAuthTab } from "./dev/DevAuthTab";
 import { DevDispatchTab } from "./dev/DevDispatchTab";
+import { DevFinanceTab } from "./dev/DevFinanceTab";
 import { DevOrdersTab } from "./dev/DevOrdersTab";
 import { DevRealtimeTab } from "./dev/DevRealtimeTab";
 
-type DevTab = "dispatch" | "orders" | "realtime" | "auth" | "geo" | "routing" | "pricing";
+type DevTab = "finance" | "dispatch" | "orders" | "realtime" | "auth" | "geo" | "routing" | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
@@ -692,7 +693,7 @@ function PricingSimulatorTab() {
 }
 
 export function DevScreen() {
-  const [tab, setTab] = useState<DevTab>("dispatch");
+  const [tab, setTab] = useState<DevTab>("finance");
 
   return (
     <RoleLayout screen="dev">
@@ -700,12 +701,22 @@ export function DevScreen() {
         <div>
           <h2 style={{ margin: 0 }}>Инженерная Dev-панель</h2>
           <div className="muted">
-            Диспетчеризация (Фаза 8), Заказы и Outbox (Фаза 7), Реалтайм WS (Фаза 5), вход/токены (Фаза 4), OSRM и цены
+            Финансы и Ledger (Фаза 10), Диспетчеризация (Фаза 8), Заказы и Outbox (Фаза 7), Реалтайм WS (Фаза 5), OSRM и
+            цены
           </div>
         </div>
       </div>
 
       <div className="dev-tabs" role="tablist" aria-label="Разделы Dev-панели">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "finance"}
+          className={`btn ${tab === "finance" ? "btn--accent" : ""}`}
+          onClick={() => setTab("finance")}
+        >
+          💳 Финансы и Ledger (Фаза 10)
+        </button>
         <button
           type="button"
           role="tab"
@@ -771,6 +782,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "finance" && <DevFinanceTab />}
       {tab === "dispatch" && <DevDispatchTab />}
       {tab === "orders" && <DevOrdersTab />}
       {tab === "realtime" && <DevRealtimeTab />}

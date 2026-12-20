@@ -6,6 +6,7 @@ import { useCurrentOffer } from "../api/dispatch";
 import { useServiceAreas } from "../api/hooks";
 import { useDriverProfile } from "../api/identity";
 import { useActiveDriverOrder, useDriverOrderAction } from "../api/orders";
+import { useCreatePayout, useDriverBalance } from "../api/payments";
 import {
   useDriverState,
   useEndShift,
@@ -18,6 +19,7 @@ import { useTripSnapshot } from "../api/trip";
 import { DriverOfferOverlay } from "../components/DriverOfferOverlay";
 import { RoleLayout } from "../components/RoleLayout";
 import { TripChatBox } from "../components/TripChatBox";
+import { formatMoneyMinor } from "../lib/money";
 import { BottomSheet } from "../map/BottomSheet";
 import { MyLocationLayer } from "../map/layers/MyLocationLayer";
 import { ServiceAreaLayer } from "../map/layers/ServiceAreaLayer";
@@ -46,6 +48,8 @@ function DriverSheet() {
   const vehicle = useDriverProfile().data?.vehicles.find((v) => v.isCurrent);
 
   const stateQuery = useDriverState(true);
+  const balanceQuery = useDriverBalance(true);
+  const createPayout = useCreatePayout();
   const currentOfferQuery = useCurrentOffer(true);
   const activeOrderQuery = useActiveDriverOrder(true);
   const orderAction = useDriverOrderAction();
@@ -197,6 +201,34 @@ function DriverSheet() {
           <span className={`badge ${status === "online" ? "badge--ok" : ""}`}>
             {DRIVER_STATUS_LABELS[status] ?? status} · {vehicle.vehicleClass}
           </span>
+        </div>
+      )}
+
+      {balanceQuery.data && (
+        <div className="row card" style={{ padding: "8px 12px", gap: 8, flexWrap: "wrap" }}>
+          <div style={{ fontSize: "var(--text-xs)" }}>
+            <strong>Баланс:</strong>{" "}
+            <span className="mono">
+              {formatMoneyMinor(balanceQuery.data.availableToPayoutMinor, balanceQuery.data.currency)}
+            </span>{" "}
+            · рейтинг <strong>★ {balanceQuery.data.rating.bayesAvg.toFixed(2)}</strong> (
+            {balanceQuery.data.rating.count})
+          </div>
+          {balanceQuery.data.availableToPayoutMinor >= 500_000 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={createPayout.isPending}
+              onClick={() =>
+                createPayout.mutate({
+                  amountMinor: balanceQuery.data?.availableToPayoutMinor ?? 500_000,
+                  idempotencyKey: crypto.randomUUID(),
+                })
+              }
+            >
+              {createPayout.isPending ? "Выводим…" : "Вывести баланс"}
+            </button>
+          )}
         </div>
       )}
 
