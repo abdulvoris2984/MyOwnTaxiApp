@@ -10,7 +10,7 @@ import { DomainError } from "../../platform/errors";
 import { newId } from "../../platform/ids";
 import { consumeTokenBucket } from "../../platform/rate-limit/token-bucket";
 import { getFlag } from "../dev";
-import { type AuthUser, issueAccessToken, verifyAccessToken } from "./access-token";
+import { type AuthUser, issueAccessToken, verifyAccessTokenDetailed } from "./access-token";
 import { type RequestMeta, recordAuthEvent } from "./auth-events";
 import { generateOtpCode, generateRefreshToken, hmacSha256, safeEqual, sha256 } from "./crypto";
 import { denySessions, isSessionDenied } from "./denylist";
@@ -86,8 +86,25 @@ type AuthDeps = Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log"> & {
  * Аутентификация (ADR 0019, 0020): вход по телефону и OTP, сессии, ротация refresh-токенов,
  * обнаружение кражи, выход и отзыв. Авторизацию (права и политики) делают guards.ts и policies.ts.
  */
+export type SessionsRevokedHook = (sessionIds: string[], reason: string) => void | Promise<void>;
+
 export class AuthService {
+  private onSessionsRevoked?: SessionsRevokedHook;
+
   constructor(private readonly deps: AuthDeps) {}
+
+  setOnSessionsRevoked(hook: SessionsRevokedHook): void {
+    this.onSessionsRevoked = hook;
+  }
+
+  private async emitSessionsRevoked(sessionIds: string[], reason: string): Promise<void> {
+    if (sessionIds.length === 0 || !this.onSessionsRevoked) return;
+    try {
+      await this.onSessionsRevoked(sessionIds, reason);
+    } catch (err) {
+      this.deps.log.warn({ err, sessionIds, reason }, "не удалось уведомить realtime об отзыве сессий");
+    }
+  }
 
   private get denylistTtlS(): number {
     // Запас на допуск часов: access-токен живёт accessTtl + 30 с clockTolerance
@@ -389,6 +406,7 @@ export class AuthService {
       // Отзываем ВСЮ сессию (всё семейство токенов): вор теряет доступ, настоящий пользователь войдёт заново
       await revokeSession(sql, result.sessionId, "reuse_detected", now);
       await denySessions(this.deps.redis, [result.sessionId], this.denylistTtlS);
+      await this.emitSessionsRevoked([result.sessionId], "reuse_detected");
       await recordAuthEvent(sql, {
         type: "refresh_reuse_detected",
         userId: result.userId,
@@ -465,6 +483,7 @@ export class AuthService {
       if (await revokeSession(this.deps.sql, id, reason, now)) revoked++;
     }
     await denySessions(this.deps.redis, sessionIds, this.denylistTtlS);
+    await this.emitSessionsRevoked(sessionIds, reason);
     return revoked;
   }
 
@@ -491,6 +510,7 @@ export class AuthService {
       exceptSessionId: actor.sid,
     });
     await denySessions(this.deps.redis, ids, this.denylistTtlS);
+    await this.emitSessionsRevoked(ids, "user_revoked");
     if (ids.length > 0) {
       await recordAuthEvent(this.deps.sql, {
         type: "session_revoked",
@@ -507,6 +527,7 @@ export class AuthService {
   async revokeAllForBlockedUser(userId: string): Promise<number> {
     const ids = await revokeUserSessions(this.deps.sql, { userId, reason: "admin_block", now: this.deps.clock.now() });
     await denySessions(this.deps.redis, ids, this.denylistTtlS);
+    await this.emitSessionsRevoked(ids, "admin_block");
     return ids.length;
   }
 
@@ -542,11 +563,16 @@ export class AuthService {
 
   // --- Проверка access-токена на каждом запросе ---
 
-  async authenticate(token: string): Promise<AuthUser> {
-    const user = await verifyAccessToken(this.deps.jwtKeys, token, this.deps.clock.now());
-    if (await isSessionDenied(this.deps, user.sid)) {
+  async authenticateWithExpiry(token: string): Promise<{ user: AuthUser; expiresAt: Date }> {
+    const detailed = await verifyAccessTokenDetailed(this.deps.jwtKeys, token, this.deps.clock.now());
+    if (await isSessionDenied(this.deps, detailed.user.sid)) {
       throw new DomainError("SESSION_REVOKED", "Сессия завершена — войдите заново", 401);
     }
+    return detailed;
+  }
+
+  async authenticate(token: string): Promise<AuthUser> {
+    const { user } = await this.authenticateWithExpiry(token);
     return user;
   }
 

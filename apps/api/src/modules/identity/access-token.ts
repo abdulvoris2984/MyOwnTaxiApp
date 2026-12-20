@@ -51,7 +51,11 @@ const ROLE_SET = new Set<string>(["passenger", "driver", "admin"]);
  * - ключ выбирается по kid из НАШЕГО набора; неизвестный kid → токен невалиден;
  * - iss, aud и exp (с допуском 30 с); текущее время берётся из Clock, а не из Date.now().
  */
-export async function verifyAccessToken(keys: JwtKeyStore, token: string, now: Date): Promise<AuthUser> {
+export async function verifyAccessTokenDetailed(
+  keys: JwtKeyStore,
+  token: string,
+  now: Date,
+): Promise<{ user: AuthUser; expiresAt: Date }> {
   try {
     const { payload } = await jwtVerify(
       token,
@@ -72,10 +76,13 @@ export async function verifyAccessToken(keys: JwtKeyStore, token: string, now: D
     const roles = Array.isArray(payload.roles)
       ? payload.roles.filter((r): r is UserRole => ROLE_SET.has(String(r)))
       : [];
-    if (typeof payload.sub !== "string" || typeof payload.sid !== "string") {
-      throw new DomainError("TOKEN_INVALID", "В токене нет sub или sid", 401);
+    if (typeof payload.sub !== "string" || typeof payload.sid !== "string" || typeof payload.exp !== "number") {
+      throw new DomainError("TOKEN_INVALID", "В токене нет sub, sid или exp", 401);
     }
-    return { id: payload.sub, sid: payload.sid, roles };
+    return {
+      user: { id: payload.sub, sid: payload.sid, roles },
+      expiresAt: new Date(payload.exp * 1000),
+    };
   } catch (err) {
     if (err instanceof DomainError) throw err;
     if (err instanceof joseErrors.JWTExpired) {
@@ -83,4 +90,9 @@ export async function verifyAccessToken(keys: JwtKeyStore, token: string, now: D
     }
     throw new DomainError("TOKEN_INVALID", "Access-токен недействителен", 401);
   }
+}
+
+export async function verifyAccessToken(keys: JwtKeyStore, token: string, now: Date): Promise<AuthUser> {
+  const { user } = await verifyAccessTokenDetailed(keys, token, now);
+  return user;
 }

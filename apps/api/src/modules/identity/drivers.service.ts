@@ -81,11 +81,42 @@ const isUniqueViolation = (err: unknown, constraint: string) =>
 
 type DriversDeps = Pick<AppDeps, "sql" | "clock" | "log" | "config">;
 
+export type DriverStatusChangedEvent = {
+  userId: string;
+  status: DriverProfileStatus;
+  version: number;
+  event: "approve" | "reject" | "suspend" | "reinstate";
+  reason?: string | null;
+  vehicleClass?: string;
+};
+
+export type DriverStatusChangedHook = (ev: DriverStatusChangedEvent) => void | Promise<void>;
+
 export class DriversService {
+  private onStatusChanged?: DriverStatusChangedHook;
+
   constructor(
     private readonly deps: DriversDeps,
     private readonly storage: LocalFileStorage,
   ) {}
+
+  setOnStatusChanged(hook: DriverStatusChangedHook): void {
+    this.onStatusChanged = hook;
+  }
+
+  private async emitStatusChanged(ev: DriverStatusChangedEvent): Promise<void> {
+    if (!this.onStatusChanged) return;
+    try {
+      await this.onStatusChanged(ev);
+    } catch (err) {
+      this.deps.log.warn({ err, ev }, "не удалось опубликовать реалтайм-уведомление о статусе водителя");
+    }
+  }
+
+  async getProfileSummary(userId: string): Promise<{ status: DriverProfileStatus; version: number } | null> {
+    const row = await findProfile(this.deps.sql, userId);
+    return row ? { status: row.status, version: row.version } : null;
+  }
 
   // --- Чтение ---
 
@@ -528,7 +559,15 @@ export class DriversService {
         await acceptLatestDocuments(tx, userId, now);
       },
     });
-    return this.getDetails(userId);
+    const details = await this.getDetails(userId);
+    await this.emitStatusChanged({
+      userId,
+      status: details.profile.status,
+      version: details.profile.version,
+      event: "approve",
+      vehicleClass: body.vehicleClass,
+    });
+    return details;
   }
 
   async reject(admin: AuthUser, userId: string, body: { version: number; reason: string }, ctx: RequestMeta) {
@@ -541,7 +580,15 @@ export class DriversService {
       reason: body.reason,
       request: ctx,
     });
-    return this.getDetails(userId);
+    const details = await this.getDetails(userId);
+    await this.emitStatusChanged({
+      userId,
+      status: details.profile.status,
+      version: details.profile.version,
+      event: "reject",
+      reason: body.reason,
+    });
+    return details;
   }
 
   async suspend(admin: AuthUser, userId: string, body: { version: number; reason?: string }, ctx: RequestMeta) {
@@ -554,7 +601,15 @@ export class DriversService {
       reason: body.reason ?? null,
       request: ctx,
     });
-    return this.getDetails(userId);
+    const details = await this.getDetails(userId);
+    await this.emitStatusChanged({
+      userId,
+      status: details.profile.status,
+      version: details.profile.version,
+      event: "suspend",
+      reason: body.reason ?? null,
+    });
+    return details;
   }
 
   async reinstate(admin: AuthUser, userId: string, body: { version: number; reason?: string }, ctx: RequestMeta) {
@@ -573,7 +628,15 @@ export class DriversService {
         }
       },
     });
-    return this.getDetails(userId);
+    const details = await this.getDetails(userId);
+    await this.emitStatusChanged({
+      userId,
+      status: details.profile.status,
+      version: details.profile.version,
+      event: "reinstate",
+      reason: body.reason ?? null,
+    });
+    return details;
   }
 
   /** Фоновая задача: одобренные водители с просроченными документами → suspended (actor = system). */

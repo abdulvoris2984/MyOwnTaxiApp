@@ -22,6 +22,7 @@ import { registerAuthRoutes } from "./modules/identity/auth.routes";
 import { MAX_DOCUMENT_BYTES, registerAdminRoutes, registerDriverRoutes } from "./modules/identity/drivers.routes";
 import { registerMetaRoutes } from "./modules/meta/routes";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
+import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
@@ -41,7 +42,59 @@ export async function buildApp(deps: AppDeps) {
   const sms = deps.sms ?? new DevInboxSmsSender(deps);
   const auth = deps.auth ?? new AuthService({ ...deps, jwtKeys, sms });
   const drivers = deps.drivers ?? new DriversService(deps, new LocalFileStorage(deps.config.uploadsDir));
-  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers };
+  const realtime = deps.realtime ?? new RealtimeService(deps, auth, drivers);
+  const fullDeps: AppDeps = { ...deps, geocoding, routing, pricing, jwtKeys, sms, auth, drivers, realtime };
+
+  // Интеграция Фаз 4 и 5: отзыв сессии → мгновенное отключение WS-вкладок на всех инстансах
+  auth.setOnSessionsRevoked(async (sessionIds, reason) => {
+    for (const sid of sessionIds) {
+      await realtime.disconnectSession(sid, reason);
+    }
+  });
+
+  // Интеграция Фаз 4 и 5: смена статуса профиля водителя → запись в realtime.notifications + WS-событие после коммита
+  drivers.setOnStatusChanged(async (ev) => {
+    const titles: Record<typeof ev.event, { title: string; body: string }> = {
+      approve: {
+        title: "Профиль водителя одобрен",
+        body: ev.vehicleClass
+          ? `Вы допущены к заказам в классе «${ev.vehicleClass}» — можно выходить на линию.`
+          : "Ваш профиль одобрен — можно выходить на линию.",
+      },
+      reject: {
+        title: "Заявка водителя отклонена",
+        body: ev.reason ? `Причина: ${ev.reason}` : "Исправьте данные в анкете и отправьте заявку повторно.",
+      },
+      suspend: {
+        title: "Доступ водителя приостановлен",
+        body: ev.reason ? `Причина: ${ev.reason}` : "Доступ временно приостановлен администратором.",
+      },
+      reinstate: {
+        title: "Доступ водителя восстановлен",
+        body: ev.reason ? `Комментарий: ${ev.reason}` : "Профиль снова активен — можно выходить на линию.",
+      },
+    };
+    const msg = titles[ev.event];
+    await realtime.notifyUser("driver", ev.userId, {
+      kind: `driver_profile_${ev.event}`,
+      title: msg.title,
+      body: msg.body,
+      payload: {
+        status: ev.status,
+        version: ev.version,
+        ...(ev.vehicleClass ? { vehicleClass: ev.vehicleClass } : {}),
+        ...(ev.reason ? { reason: ev.reason } : {}),
+      },
+    });
+  });
+
+  // Подключаем Socket.IO к HTTP-серверу при реальном listen() (в app.inject-тестах лишних сокетов не создаётся)
+  app.addHook("onListen", async () => {
+    await realtime.attach(app.server);
+  });
+  app.addHook("onClose", async () => {
+    await realtime.gracefulShutdown();
+  });
 
   registerRequestContext(app);
   registerErrorHandling(app);
@@ -84,7 +137,8 @@ export async function buildApp(deps: AppDeps) {
   registerAuthRoutes(app, fullDeps, { drivers, jwtKeys });
   registerDriverRoutes(app, fullDeps, drivers);
   await registerAdminRoutes(app, fullDeps, drivers);
-  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers });
+  registerRealtimeRoutes(app, fullDeps, realtime);
+  if (!isProduction) registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime });
 
   return app;
 }

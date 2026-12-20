@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import type { GeocodingGateway } from "./modules/geo";
 import type { AuthService, DriversService, JwtKeyStore, SmsSender } from "./modules/identity";
 import type { PricingService } from "./modules/pricing";
+import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
 import type { Clock } from "./platform/clock";
 import type { Config } from "./platform/config";
@@ -32,4 +33,5 @@ export type AppDeps = {
   sms?: SmsSender;
   auth?: AuthService;
   drivers?: DriversService;
+  realtime?: RealtimeService;
 };

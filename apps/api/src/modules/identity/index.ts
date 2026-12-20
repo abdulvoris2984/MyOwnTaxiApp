@@ -18,4 +18,4 @@ export { JwtKeyStore, loadJwtKeyStore } from "./jwt-keys";
 export type { Permission } from "./permissions";
 export { DevInboxSmsSender, MemorySmsSender, readDevInbox, type SmsSender } from "./sms";
 export { LocalFileStorage } from "./storage";
-export { findUserById, listUsers, toPublicUser } from "./users.repository";
+export { findUserById, listActiveUserIdsByRole, listUsers, toPublicUser } from "./users.repository";

@@ -1,6 +1,14 @@
 import pkg from "../package.json" with { type: "json" };
 import { buildApp } from "./app";
-import { DriversService, LocalFileStorage, startIdentityJobs } from "./modules/identity";
+import {
+  AuthService,
+  DevInboxSmsSender,
+  DriversService,
+  LocalFileStorage,
+  loadJwtKeyStore,
+  startIdentityJobs,
+} from "./modules/identity";
+import { RealtimeService } from "./modules/realtime";
 import { recordStart, recordStop } from "./platform/boot-log";
 import { systemClock } from "./platform/clock";
 import { type Config, ConfigError, loadConfig } from "./platform/config";
@@ -66,7 +74,11 @@ async function main(): Promise<void> {
   const heartbeat = startHeartbeat({ redis, log, clock, instanceId: config.instanceId, version: pkg.version });
   shutdown.register("heartbeat", () => heartbeat.stop());
 
+  const jwtKeys = loadJwtKeyStore(config, log);
+  const sms = new DevInboxSmsSender({ redis, clock, log });
+  const auth = new AuthService({ config, sql, redis, clock, log, jwtKeys, sms });
   const drivers = new DriversService({ sql, clock, log, config }, new LocalFileStorage(config.uploadsDir));
+  const realtime = new RealtimeService({ config, sql, redis, clock, log }, auth, drivers);
   const app = await buildApp({
     config,
     log,
@@ -77,13 +89,18 @@ async function main(): Promise<void> {
     shutdown,
     version: pkg.version,
     startedAt,
+    jwtKeys,
+    sms,
+    auth,
     drivers,
+    realtime,
   });
+  await realtime.attach(app.server);
   // Фоновые задачи (раз в час, под арендой в Redis): просроченные документы водителей, чистка refresh-токенов
   const jobs = startIdentityJobs({ sql, redis, clock, log }, drivers);
   shutdown.register("identity-jobs", () => jobs.stop());
 
-  // Последний зарегистрированный — первый при остановке: сначала перестаём принимать запросы
+  // Последний зарегистрированный — первый при остановке: сначала перестаём принимать запросы и раздаём system.shutdown
   shutdown.register("http", () => app.close());
 
   await app.listen({ host: config.http.host, port: config.http.port });

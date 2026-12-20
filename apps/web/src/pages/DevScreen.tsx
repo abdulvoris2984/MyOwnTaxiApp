@@ -19,8 +19,9 @@ import { RoleLayout } from "../components/RoleLayout";
 import { formatDistanceKm, formatDurationEta, formatMoneyMinor } from "../lib/money";
 import { useToasts } from "../stores/toasts";
 import { DevAuthTab } from "./dev/DevAuthTab";
+import { DevRealtimeTab } from "./dev/DevRealtimeTab";
 
-type DevTab = "auth" | "geo" | "routing" | "pricing";
+type DevTab = "realtime" | "auth" | "geo" | "routing" | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
@@ -689,7 +690,7 @@ function PricingSimulatorTab() {
 }
 
 export function DevScreen() {
-  const [tab, setTab] = useState<DevTab>("auth");
+  const [tab, setTab] = useState<DevTab>("realtime");
 
   return (
     <RoleLayout screen="dev">
@@ -697,12 +698,21 @@ export function DevScreen() {
         <div>
           <h2 style={{ margin: 0 }}>Инженерная Dev-панель</h2>
           <div className="muted">
-            Вход и токены (Фаза 4), инспекторы геокодера (Фаза 2), дорожного графа OSRM и калькулятора цены (Фаза 3)
+            Реалтайм WebSocket (Фаза 5), вход и токены (Фаза 4), геокодер Photon (Фаза 2), OSRM и цены (Фаза 3)
           </div>
         </div>
       </div>
 
       <div className="dev-tabs" role="tablist" aria-label="Разделы Dev-панели">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "realtime"}
+          className={`btn ${tab === "realtime" ? "btn--accent" : ""}`}
+          onClick={() => setTab("realtime")}
+        >
+          ⚡ Реалтайм WS и Socket.IO (Фаза 5)
+        </button>
         <button
           type="button"
           role="tab"
@@ -741,6 +751,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "realtime" && <DevRealtimeTab />}
       {tab === "auth" && <DevAuthTab />}
       {tab === "routing" && <RoutingAndMatrixTab />}
       {tab === "pricing" && <PricingSimulatorTab />}

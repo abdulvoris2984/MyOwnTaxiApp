@@ -1,5 +1,6 @@
 import {
   AuthTokenResponse,
+  DevAckDelayBody,
   DevCacheFlushResponse,
   DevForceOpenBody,
   DevGeoInspectQuery,
@@ -9,6 +10,9 @@ import {
   DevJobRunResponse,
   DevLoginAsBody,
   DevProviderParams,
+  DevRealtimeEmitBody,
+  DevRealtimeEmitResponse,
+  DevRealtimeTrimBody,
   DevRouteInspectBody,
   DevRouteInspectResponse,
   DevRoutingHealthResponse,
@@ -40,6 +44,7 @@ import {
 } from "../identity";
 import { requestContext, setRefreshCookie } from "../identity/http-helpers";
 import type { PricingService } from "../pricing";
+import type { RealtimeService } from "../realtime";
 import type { RoutingService } from "../routing";
 import { listFlags, upsertFlag } from "./flags.repository";
 
@@ -47,9 +52,15 @@ import { listFlags, upsertFlag } from "./flags.repository";
 export function registerDevRoutes(
   app: App,
   deps: AppDeps,
-  services: { geocoding: GeocodingGateway; routing: RoutingService; pricing: PricingService; drivers: DriversService },
+  services: {
+    geocoding: GeocodingGateway;
+    routing: RoutingService;
+    pricing: PricingService;
+    drivers: DriversService;
+    realtime: RealtimeService;
+  },
 ): void {
-  const { geocoding, routing, pricing, drivers } = services;
+  const { geocoding, routing, pricing, drivers, realtime } = services;
   const requireUser = createRequireUser(deps);
 
   app.get(
@@ -323,5 +334,59 @@ export function registerDevRoutes(
       },
     },
     async (request) => pricing.simulate(request.body),
+  );
+
+  // --- Реалтайм-инструменты (Фаза 5) ---
+
+  app.post(
+    "/api/v1/dev/realtime/emit",
+    {
+      schema: {
+        tags: ["dev", "realtime"],
+        summary: "Отправить тестовое WS-событие пользователю (поддерживает duplicate=true для проверки дедупликации)",
+        body: DevRealtimeEmitBody,
+        response: { 200: DevRealtimeEmitResponse },
+      },
+    },
+    async (request) => {
+      const env = await realtime.publishToUser(
+        request.body.ns,
+        request.body.userId,
+        request.body.type,
+        request.body.data,
+        { durable: request.body.durable, duplicate: request.body.duplicate, traceId: request.id },
+      );
+      return { delivered: true, envelope: env, duplicated: request.body.duplicate };
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/realtime/trim-stream",
+    {
+      schema: {
+        tags: ["dev", "realtime"],
+        summary: "Обрезать Redis Stream пользователя (проверка system.resync.required)",
+        body: DevRealtimeTrimBody,
+      },
+    },
+    async (request) => {
+      await realtime.trimStreamForDev(request.body.ns, request.body.userId, request.body.maxLen);
+      return { ok: true };
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/realtime/ack-delay",
+    {
+      schema: {
+        tags: ["dev", "realtime"],
+        summary: "Задержать ack команды dev.echo на N мс (проверка таймаута и идемпотентного ретрая commandId)",
+        body: DevAckDelayBody,
+      },
+    },
+    async (request) => {
+      realtime.setDevAckDelayMs(request.body.delayMs);
+      return { delayMs: realtime.getDevAckDelayMs() };
+    },
   );
 }

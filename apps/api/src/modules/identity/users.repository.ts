@@ -130,3 +130,21 @@ export async function setUserStatus(
   `;
   return rows.length > 0;
 }
+
+/** Список активных userId по роли (или всех активных пользователей) — для рассылок модуля realtime (ADR 0001). */
+export async function listActiveUserIdsByRole(sql: Sql, role?: UserRole): Promise<string[]> {
+  if (!role) {
+    const rows = await sql<{ id: string }[]>`
+      select id from identity.users where status = 'active' order by id
+    `;
+    return rows.map((r) => r.id);
+  }
+  const rows = await sql<{ id: string }[]>`
+    select distinct u.id
+    from identity.users u
+    join identity.user_roles r on r.user_id = u.id
+    where u.status = 'active' and r.role = ${role}
+    order by u.id
+  `;
+  return rows.map((r) => r.id);
+}

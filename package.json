@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @taxi/api\" \"npm run dev -w @taxi/web\"",
+    "dev:multi": "node scripts/dev-multi.mjs",
     "dev:api": "npm run dev -w @taxi/api",
     "dev:web": "npm run dev -w @taxi/web",
     "build": "npm run build --workspaces --if-present",
@@ -31,7 +32,9 @@
     "tiles:styles": "node --env-file=.env scripts/build-styles.mjs",
     "photon:build": "node --env-file=.env scripts/build-photon.mjs",
     "osrm:build": "node --env-file=.env scripts/build-osrm.mjs",
-    "jwt:keys": "node --env-file=.env scripts/gen-jwt-keys.mjs"
+    "jwt:keys": "node --env-file=.env scripts/gen-jwt-keys.mjs",
+    "ws:raw": "node scripts/raw-websocket-server.mjs",
+    "ws:bench": "node --env-file=.env scripts/ws-load-bench.mjs"
   },
   "type": "module",
   "devDependencies": {

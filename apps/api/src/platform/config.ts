@@ -95,6 +95,15 @@ const ConfigSchema = z.object({
   SMS_GLOBAL_PER_MIN: z.coerce.number().int().min(1).max(100_000).default(60),
   /** Куда складывать загруженные документы водителей (вне git) */
   UPLOADS_DIR: z.string().min(1).default("uploads"),
+  /** Реалтайм-транспорт Socket.IO (Фаза 5) */
+  REALTIME_PING_INTERVAL_MS: z.coerce.number().int().min(1000).max(60_000).default(25_000),
+  REALTIME_PING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(20_000),
+  REALTIME_MAX_PAYLOAD_BYTES: z.coerce.number().int().min(1024).max(1_048_576).default(16_384),
+  REALTIME_PRESENCE_GRACE_MS: z.coerce.number().int().min(500).max(300_000).default(45_000),
+  REALTIME_REDIS_ADAPTER: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
 });
 
 /** Пепер для dev/test, если AUTH_PEPPER не задан. В production такой «секрет» не принимается. */
@@ -134,6 +143,13 @@ export type Config = {
     smsGlobalPerMin: number;
   };
   uploadsDir: string;
+  realtime: {
+    pingIntervalMs: number;
+    pingTimeoutMs: number;
+    maxPayloadBytes: number;
+    presenceGraceMs: number;
+    redisAdapter: boolean;
+  };
 };
 
 export class ConfigError extends Error {
@@ -195,5 +211,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       smsGlobalPerMin: e.SMS_GLOBAL_PER_MIN,
     },
     uploadsDir: resolve(REPO_ROOT, e.UPLOADS_DIR),
+    realtime: {
+      pingIntervalMs: e.REALTIME_PING_INTERVAL_MS,
+      pingTimeoutMs: e.REALTIME_PING_TIMEOUT_MS,
+      maxPayloadBytes: e.REALTIME_MAX_PAYLOAD_BYTES,
+      presenceGraceMs: e.REALTIME_PRESENCE_GRACE_MS,
+      redisAdapter: e.REALTIME_REDIS_ADAPTER,
+    },
   };
 }

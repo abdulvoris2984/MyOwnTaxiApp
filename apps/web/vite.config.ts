@@ -17,6 +17,7 @@ export default defineConfig({
     // работает SameSite=Strict и не нужен CORS. changeOrigin: false — API видит исходный Host вкладки
     proxy: {
       "/api": { target: API_TARGET, changeOrigin: false },
+      "/socket.io": { target: API_TARGET, ws: true, changeOrigin: false },
       "/.well-known": { target: API_TARGET, changeOrigin: false },
       "/health": { target: API_TARGET, changeOrigin: false },
       "/docs": { target: API_TARGET, changeOrigin: false },
