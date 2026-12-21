@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@taxi/geo": "^0.0.0"
+    "@taxi/geo": "^0.0.0",
+    "@taxi/matching": "^0.0.0"
   }
 }

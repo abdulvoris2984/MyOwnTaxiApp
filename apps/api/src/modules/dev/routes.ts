@@ -34,10 +34,13 @@ import {
   OrderIdParams,
   SmsInbox,
 } from "@taxi/contracts";
+import { DES_SCENARIOS, type DesScenarioName, runPairedDesExperiment } from "@taxi/sim-core";
 import { z } from "zod";
 import type { AppDeps } from "../../deps";
+import { SimClock } from "../../platform/clock";
 import { INSTANCE_KEY_PREFIX } from "../../platform/heartbeat";
 import type { App } from "../../platform/http";
+import { newId } from "../../platform/ids";
 import type { GeocodingGateway } from "../geo";
 import {
   createRequireUser,
@@ -497,6 +500,186 @@ export function registerDevRoutes(
     async (req) => {
       orders.setDevCommitDelayMs(req.body.delayMs);
       return { delayMs: req.body.delayMs };
+    },
+  );
+
+  // --- Фаза 13: Виртуальные часы, DES-симуляция, профиль производительности и хаос-журнал ---
+
+  app.get(
+    "/api/v1/dev/clock",
+    { schema: { tags: ["dev", "sim"], summary: "Текущее состояние виртуальных часов (CLOCK_MODE / TIME_SCALE)" } },
+    async () => {
+      const state = deps.clock.getState
+        ? deps.clock.getState()
+        : { mode: "system" as const, speed: 1, paused: false, nowIso: deps.clock.now().toISOString() };
+      return state;
+    },
+  );
+
+  app.put(
+    "/api/v1/dev/clock",
+    {
+      schema: {
+        tags: ["dev", "sim"],
+        summary: "Настроить виртуальные часы (mode: system|sim, speed: 1..60, paused)",
+        body: z.object({
+          mode: z.enum(["system", "sim"]).optional(),
+          speed: z.number().min(1).max(60).optional(),
+          paused: z.boolean().optional(),
+          simNowIso: z.string().datetime().optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const state =
+        deps.clock instanceof SimClock
+          ? deps.clock.configure(req.body)
+          : { mode: "system" as const, speed: 1, paused: false, nowIso: deps.clock.now().toISOString() };
+      await deps.redis.hset("sim:clock", {
+        mode: state.mode,
+        speed: String(state.speed),
+        paused: String(state.paused),
+        nowIso: state.nowIso,
+      });
+      return state;
+    },
+  );
+
+  app.get(
+    "/api/v1/dev/perf/summary",
+    {
+      schema: {
+        tags: ["dev", "perf"],
+        summary: "Сводка производительности рантайма (event loop lag, память, PG, Redis, outbox)",
+      },
+    },
+    async () => {
+      const mem = process.memoryUsage();
+      const [dbStats, outboxStats, redisInfo, redisDbSize] = await Promise.all([
+        deps.sql<{ active_conns: string; orders_count: string; batches_count: string }[]>`
+          SELECT
+            (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database())::text AS active_conns,
+            (SELECT count(*) FROM orders.orders)::text AS orders_count,
+            (SELECT count(*) FROM dispatch.batches)::text AS batches_count
+        `,
+        orders.getOutboxStats(),
+        deps.redis.info("memory").catch(() => ""),
+        deps.redis.dbsize().catch(() => 0),
+      ]);
+      const usedMemMatch = redisInfo.match(/used_memory:(\d+)/);
+      const dbRow = dbStats[0];
+      return {
+        ts: deps.clock.now().toISOString(),
+        uptimeS: Math.round(process.uptime()),
+        eventLoopLagP99Ms: deps.eventLoop.lagMs(),
+        memoryMb: {
+          rss: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+          heapUsed: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+          heapTotal: Math.round((mem.heapTotal / 1024 / 1024) * 10) / 10,
+        },
+        postgres: {
+          activeConnections: Number(dbRow?.active_conns ?? 0),
+          ordersCount: Number(dbRow?.orders_count ?? 0),
+          batchesCount: Number(dbRow?.batches_count ?? 0),
+        },
+        redis: {
+          keysCount: redisDbSize,
+          usedMemoryBytes: usedMemMatch ? Number(usedMemMatch[1]) : 0,
+        },
+        outbox: outboxStats,
+      };
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/sim/des",
+    {
+      schema: {
+        tags: ["dev", "sim"],
+        summary:
+          "Запустить парный DES-эксперимент (sequential vs greedy vs hungarian) и сохранить в analytics.sim_runs",
+        body: z.object({
+          scenario: z.enum(["normal", "rush_hour", "stadium", "rainy_friday", "osrm_outage"]).default("stadium"),
+          seedsCount: z.number().int().min(2).max(30).default(6),
+          durationS: z.number().int().min(300).max(3600).default(1200),
+          baseSeed: z.number().int().min(1).default(100),
+        }),
+      },
+    },
+    async (req) => {
+      const seeds = Array.from({ length: req.body.seedsCount }, (_, i) => req.body.baseSeed + i);
+      const t0 = performance.now();
+      const report = runPairedDesExperiment(req.body.scenario as DesScenarioName, seeds, req.body.durationS);
+      const tookMs = Math.round(performance.now() - t0);
+      const runId = newId();
+      await deps.sql`
+        INSERT INTO analytics.sim_runs (id, scenario, seed, speed, sim_duration_s, metrics, created_at)
+        VALUES (${runId}, ${req.body.scenario}, ${req.body.baseSeed}, 0, ${req.body.durationS}, ${deps.sql.json(
+          report as unknown as Record<string, never>,
+        )}, ${deps.clock.now()})
+      `;
+      return {
+        runId,
+        tookMs,
+        scenarioTitle: DES_SCENARIOS[req.body.scenario].title,
+        report,
+      };
+    },
+  );
+
+  app.get(
+    "/api/v1/dev/sim/runs",
+    { schema: { tags: ["dev", "sim"], summary: "История DES-прогонов, нагрузочных тестов и хаос-экспериментов" } },
+    async () => {
+      const [simRuns, loadRuns, chaosRuns] = await Promise.all([
+        deps.sql`SELECT id, scenario, seed, sim_duration_s, metrics, created_at FROM analytics.sim_runs ORDER BY created_at DESC LIMIT 15`,
+        deps.sql`SELECT id, scenario, kind, duration_s, thresholds_passed, results, started_at FROM analytics.load_test_runs ORDER BY started_at DESC LIMIT 15`,
+        deps.sql`SELECT id, name, hypothesis, invariants_ok, outcome, findings, started_at FROM analytics.chaos_experiments ORDER BY started_at DESC LIMIT 15`,
+      ]);
+      return { simRuns, loadRuns, chaosRuns };
+    },
+  );
+
+  app.post(
+    "/api/v1/dev/chaos/experiments",
+    {
+      schema: {
+        tags: ["dev", "chaos"],
+        summary: "Зафиксировать хаос-эксперимент и автоматически проверить инварианты диспетчера и ledger",
+        body: z.object({
+          name: z.string().min(2).max(120),
+          hypothesis: z.string().min(4).max(500),
+          fault: z.record(z.string(), z.unknown()).default({}),
+          findings: z.string().max(1000).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const startedAt = deps.clock.now();
+      const [inv, ledger] = await Promise.all([
+        deps.dispatch ? deps.dispatch.checkInvariants() : Promise.resolve({ ok: true, violations: [] }),
+        deps.payments ? deps.payments.getTrialBalance() : Promise.resolve({ balanced: true, totalBalanceMinor: "0" }),
+      ]);
+      const invariantsOk = inv.ok && ledger.balanced;
+      const outcome = invariantsOk ? "confirmed" : "refuted";
+      const id = newId();
+      const observed = {
+        dispatchInvariantsOk: inv.ok,
+        dispatchViolations: inv.violations,
+        ledgerBalanced: ledger.balanced,
+      };
+      await deps.sql`
+        INSERT INTO analytics.chaos_experiments
+          (id, name, hypothesis, fault, started_at, ended_at, observed, invariants_ok, outcome, findings)
+        VALUES (
+          ${id}, ${req.body.name}, ${req.body.hypothesis},
+          ${deps.sql.json(req.body.fault as Record<string, never>)},
+          ${startedAt}, ${deps.clock.now()},
+          ${deps.sql.json(observed as unknown as Record<string, never>)},
+          ${invariantsOk}, ${outcome}, ${req.body.findings ?? null}
+        )
+      `;
+      return { id, outcome, invariantsOk, observed };
     },
   );
 }

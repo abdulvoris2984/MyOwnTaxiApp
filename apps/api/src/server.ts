@@ -10,7 +10,7 @@ import {
 } from "./modules/identity";
 import { RealtimeService } from "./modules/realtime";
 import { recordStart, recordStop } from "./platform/boot-log";
-import { systemClock } from "./platform/clock";
+import { SimClock, systemClock } from "./platform/clock";
 import { type Config, ConfigError, loadConfig } from "./platform/config";
 import { createDb, waitForDb } from "./platform/db";
 import { startEventLoopMonitor } from "./platform/event-loop";
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   }
 
   const log = createLogger(config);
-  const clock = systemClock;
+  const clock = config.appEnv === "production" ? systemClock : new SimClock();
   const startedAt = clock.now();
   const shutdown = new ShutdownManager(log);
 

@@ -22,10 +22,21 @@ import { DevAuthTab } from "./dev/DevAuthTab";
 import { DevDispatchTab } from "./dev/DevDispatchTab";
 import { DevFinanceTab } from "./dev/DevFinanceTab";
 import { DevOrdersTab } from "./dev/DevOrdersTab";
+import { DevPerfTab } from "./dev/DevPerfTab";
 import { DevRealtimeTab } from "./dev/DevRealtimeTab";
 import { DevSurgeTab } from "./dev/DevSurgeTab";
 
-type DevTab = "surge" | "finance" | "dispatch" | "orders" | "realtime" | "auth" | "geo" | "routing" | "pricing";
+type DevTab =
+  | "perf"
+  | "surge"
+  | "finance"
+  | "dispatch"
+  | "orders"
+  | "realtime"
+  | "auth"
+  | "geo"
+  | "routing"
+  | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
@@ -711,6 +722,15 @@ export function DevScreen() {
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "perf"}
+          className={`btn ${tab === "perf" ? "btn--accent" : ""}`}
+          onClick={() => setTab("perf")}
+        >
+          📊 Симуляция и Профиль (Фаза 13)
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "surge"}
           className={`btn ${tab === "surge" ? "btn--accent" : ""}`}
           onClick={() => setTab("surge")}
@@ -791,6 +811,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "perf" && <DevPerfTab />}
       {tab === "surge" && <DevSurgeTab />}
       {tab === "finance" && <DevFinanceTab />}
       {tab === "dispatch" && <DevDispatchTab />}

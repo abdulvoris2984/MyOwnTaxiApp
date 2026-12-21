@@ -63,6 +63,7 @@
 | `surge:override:{area}:{h3}` | String | настраивается | `modules/surge/surge.service.ts` | ручной dev-override коэффициента для тестирования | вернётся к расчётному коэффициенту |
 | `lock:job:surge:{area}` | String (UUIDv7-токен) | 25 с | `modules/surge/surge.service.ts` | единственный расчётчик surge на зону в кластере | другой инстанс подхватит следующий тик |
 | `lock:dispatch:batch` | String (UUIDv7-токен) | 4 с | `modules/dispatch/dispatch.service.ts` | единственный запускающий окно батч-матчинга в кластере | следующий тик подхватит другой воркер |
+| `sim:clock` | Hash `{mode, speed, paused, nowIso}` | — | `modules/dev/routes.ts` | синхронизация виртуальных часов `SimClock` (Фаза 13) | возврат к системному времени |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 
