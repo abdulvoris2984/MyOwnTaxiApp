@@ -8,6 +8,7 @@ import type { PaymentsService } from "./modules/payments";
 import type { PricingService } from "./modules/pricing";
 import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
+import type { SurgeService } from "./modules/surge";
 import type { TrackingService } from "./modules/tracking";
 import type { TripService } from "./modules/trip";
 import type { Clock } from "./platform/clock";
@@ -44,4 +45,5 @@ export type AppDeps = {
   dispatch?: DispatchService;
   trip?: TripService;
   payments?: PaymentsService;
+  surge?: SurgeService;
 };

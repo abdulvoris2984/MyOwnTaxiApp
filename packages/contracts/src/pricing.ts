@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { LatLon } from "./common";
 import { RouteBbox, RouteCandidate, SnappedEndpoint } from "./routing";
+import { SurgeQuoteInfo } from "./surge";
 
 export const BreakdownLineCode = z.enum([
   "BASE",
   "DISTANCE",
   "TIME",
   "MIN_FARE_TOPUP",
+  "SURGE",
   "ZONE_SURCHARGE",
   "SUBURBAN",
   "ROUNDING",
@@ -65,6 +67,8 @@ export const QuoteOption = z.object({
   approximate: z.boolean(),
   /** Расчётное время подачи ближайшей свободной машины этого класса (Фаза 6), с. */
   etaToPickupS: z.number().int().nonnegative().nullable().optional(),
+  /** Информация о динамическом коэффициенте спроса (Фаза 11). */
+  surge: SurgeQuoteInfo.optional(),
   breakdown: FareBreakdown,
 });
 export type QuoteOption = z.infer<typeof QuoteOption>;

@@ -13,5 +13,6 @@ export * from "./plates";
 export * from "./pricing";
 export * from "./realtime";
 export * from "./routing";
+export * from "./surge";
 export * from "./tracking";
 export * from "./trip";

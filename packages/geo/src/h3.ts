@@ -1,4 +1,12 @@
-import { cellToBoundary, cellToLatLng, cellToParent, gridDisk, latLngToCell, polygonToCells } from "h3-js";
+import {
+  cellToBoundary,
+  cellToChildren,
+  cellToLatLng,
+  cellToParent,
+  gridDisk,
+  latLngToCell,
+  polygonToCells,
+} from "h3-js";
 import type { GeoPoint } from "./distance";
 
 /**
@@ -34,6 +42,10 @@ export function h3CellCenter(cell: string): GeoPoint {
 
 export function h3ParentCell(cell: string, parentRes: number): string {
   return cellToParent(cell, parentRes);
+}
+
+export function h3ChildrenCells(cell: string, childRes: number): string[] {
+  return cellToChildren(cell, childRes);
 }
 
 export function h3GridDisk(cell: string, k: number): string[] {

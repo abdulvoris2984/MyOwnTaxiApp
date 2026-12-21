@@ -23,8 +23,9 @@ import { DevDispatchTab } from "./dev/DevDispatchTab";
 import { DevFinanceTab } from "./dev/DevFinanceTab";
 import { DevOrdersTab } from "./dev/DevOrdersTab";
 import { DevRealtimeTab } from "./dev/DevRealtimeTab";
+import { DevSurgeTab } from "./dev/DevSurgeTab";
 
-type DevTab = "finance" | "dispatch" | "orders" | "realtime" | "auth" | "geo" | "routing" | "pricing";
+type DevTab = "surge" | "finance" | "dispatch" | "orders" | "realtime" | "auth" | "geo" | "routing" | "pricing";
 
 const BIAS_PRESETS = [
   { label: "Ташкент · Сквер Амира Темура", lat: 41.3111, lon: 69.2797 },
@@ -693,7 +694,7 @@ function PricingSimulatorTab() {
 }
 
 export function DevScreen() {
-  const [tab, setTab] = useState<DevTab>("finance");
+  const [tab, setTab] = useState<DevTab>("surge");
 
   return (
     <RoleLayout screen="dev">
@@ -701,13 +702,21 @@ export function DevScreen() {
         <div>
           <h2 style={{ margin: 0 }}>Инженерная Dev-панель</h2>
           <div className="muted">
-            Финансы и Ledger (Фаза 10), Диспетчеризация (Фаза 8), Заказы и Outbox (Фаза 7), Реалтайм WS (Фаза 5), OSRM и
-            цены
+            Surge (Фаза 11), Финансы и Ledger (Фаза 10), Диспетчеризация (Фаза 8), Заказы (Фаза 7), Реалтайм WS (Фаза 5)
           </div>
         </div>
       </div>
 
       <div className="dev-tabs" role="tablist" aria-label="Разделы Dev-панели">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "surge"}
+          className={`btn ${tab === "surge" ? "btn--accent" : ""}`}
+          onClick={() => setTab("surge")}
+        >
+          ⚡ Surge и Спрос (Фаза 11)
+        </button>
         <button
           type="button"
           role="tab"
@@ -782,6 +791,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "surge" && <DevSurgeTab />}
       {tab === "finance" && <DevFinanceTab />}
       {tab === "dispatch" && <DevDispatchTab />}
       {tab === "orders" && <DevOrdersTab />}

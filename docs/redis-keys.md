@@ -57,6 +57,11 @@
 | `trip:progress:{orderId}` | Hash `{routeVersion, sM, remainingM, etaS, crossTrackM, offRoute, lat, lon, bearing, speedMps, at}` | 24 ч | `modules/trip/trip.service.ts` | «горячий» прогресс активной поездки для `GET /orders/:id/trip` и `/share/:token` | пересчитается на следующей точке GPS |
 | `trip:reroute-cooldown:{orderId}` | String (`"1"`) | 15 с (`SET NX EX 15`) | `modules/trip/trip.service.ts` | защита от шторма перестроений маршрута при сходе | перестроение сработает при следующем сходе без задержки |
 | `trip:pin-attempts:{orderId}` | String (счётчик `INCR`) | 1 ч | `modules/trip/trip.service.ts` | ограничение подбора 4-значного PIN посадки (макс. 5 попыток) | счётчик сбросится; в БД PIN остаётся прежним |
+| `surge:dem:{area}:{h3r8}:{epochMin}` | HyperLogLog (`PFADD`/`PFCOUNT`) | 15 мин | `modules/surge/surge.service.ts` | уникальные «глаза» (eyeballs) за окно 5 минут (< 12 КБ на ключ) | оценка спроса временно станет ниже, цены вернутся к ×1,0 |
+| `surge:{area}:state` | Hash `h3 → JSON {ewma, published, pendingValue, pendingTicks}` | 1 ч | `modules/surge/surge.service.ts` | память EWMA и гистерезиса между шагами 30 с | сглаживание начнётся с ×1,0 |
+| `surge:{area}:current` / `surge:{area}:meta` | Hash | 120 с (fail-safe TTL) | `modules/surge/surge.service.ts` | опубликованные коэффициенты surge ≠ ×1,0 и версия | **fail-safe:** истекает через 120 с и возвращает цены к ×1,0 |
+| `surge:override:{area}:{h3}` | String | настраивается | `modules/surge/surge.service.ts` | ручной dev-override коэффициента для тестирования | вернётся к расчётному коэффициенту |
+| `lock:job:surge:{area}` | String (UUIDv7-токен) | 25 с | `modules/surge/surge.service.ts` | единственный расчётчик surge на зону в кластере | другой инстанс подхватит следующий тик |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

@@ -36,6 +36,7 @@ export function TariffCards({
   const pushToast = useToasts((s) => s.push);
 
   const [detailsOption, setDetailsOption] = useState<QuoteOption | null>(null);
+  const [confirmingSurge, setConfirmingSurge] = useState(false);
   const [priceRefreshedBanner, setPriceRefreshedBanner] = useState(false);
   const prevGroupIdRef = useRef<string>(quotes.quoteGroupId);
   const hadAutoRefreshRef = useRef(false);
@@ -67,6 +68,11 @@ export function TariffCards({
 
   function handleOrderClick() {
     if (!activeOption?.orderable) return;
+    if (activeOption.surge?.requiresConfirmation && !confirmingSurge) {
+      setConfirmingSurge(true);
+      return;
+    }
+    setConfirmingSurge(false);
     if (onOrder) {
       onOrder(activeOption);
       return;
@@ -146,6 +152,14 @@ export function TariffCards({
                   {opt.approximate ? "≈ " : ""}
                   {formatMoneyMinor(opt.priceMinor, opt.currency)}
                 </div>
+                {opt.surge && opt.surge.multiplier > 1.0 && (
+                  <div style={{ display: "flex", gap: 4, alignItems: "center", justifyContent: "center" }}>
+                    <span className="pill-badge pill-badge--danger mono">⚡ ×{opt.surge.multiplier.toFixed(1)}</span>
+                    <span className="muted mono" style={{ fontSize: 10, textDecoration: "line-through" }}>
+                      {formatMoneyMinor(opt.surge.basePriceMinor, opt.currency)}
+                    </span>
+                  </div>
+                )}
                 {opt.approximate && <span className="pill-badge">примерно</span>}
               </button>
               <button
@@ -160,6 +174,25 @@ export function TariffCards({
           );
         })}
       </section>
+
+      {confirmingSurge && activeOption?.surge && (
+        <div className="card list" style={{ gap: 6, border: "2px solid var(--accent)" }}>
+          <strong>Повышенный спрос ×{activeOption.surge.multiplier.toFixed(1)}</strong>
+          <div className="muted" style={{ fontSize: "var(--text-xs)" }}>
+            {activeOption.surge.explanation}. Цена{" "}
+            <strong>{formatMoneyMinor(activeOption.priceMinor, activeOption.currency)}</strong> вместо обычной{" "}
+            {formatMoneyMinor(activeOption.surge.basePriceMinor, activeOption.currency)}.
+          </div>
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn btn--accent" style={{ flex: 1 }} onClick={handleOrderClick}>
+              Подтвердить и заказать
+            </button>
+            <button type="button" className="btn" onClick={() => setConfirmingSurge(false)}>
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
 
       {activeOption && (
         <button

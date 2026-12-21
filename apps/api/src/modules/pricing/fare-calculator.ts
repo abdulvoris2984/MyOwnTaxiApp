@@ -32,6 +32,8 @@ export type FareCalculationInput = {
   zoneSurcharges?: readonly MatchedZoneSurcharge[];
   /** Выезд за пределы полигона зоны обслуживания (+25 % к компоненте пробега, ADR 0017) */
   dropoffOutsideServiceArea?: boolean;
+  /** Коэффициент динамического спроса (Фаза 11, по умолчанию 1.0). Доплаты зон НЕ умножаются. */
+  surgeMultiplier?: number;
 };
 
 export type FareCalculationResult = {
@@ -130,6 +132,21 @@ export function calculateFare(input: FareCalculationInput): FareCalculationResul
         amountMinor: toSafeNumber(suburbanMinor),
       });
       runningMinor += suburbanMinor;
+    }
+  }
+
+  const surgeHundredths = BigInt(Math.max(100, Math.round((input.surgeMultiplier ?? 1) * 100)));
+  if (surgeHundredths > 100n) {
+    const surgeExtra = divRoundHalfUp(runningMinor * (surgeHundredths - 100n), 100n);
+    if (surgeExtra > 0n) {
+      const mLabel = (Number(surgeHundredths) / 100).toFixed(1);
+      lines.push({
+        code: "SURGE",
+        label: `Повышенный спрос (×${mLabel})`,
+        amountMinor: toSafeNumber(surgeExtra),
+        meta: { multiplier: Number(surgeHundredths) / 100 },
+      });
+      runningMinor += surgeExtra;
     }
   }
 

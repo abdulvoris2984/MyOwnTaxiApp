@@ -13,6 +13,7 @@ import type {
   OrderHistoryResponse,
   OrderStatus,
 } from "@taxi/contracts";
+import { pointToH3Cell } from "@taxi/geo";
 import { Queue, Worker } from "bullmq";
 import type { AppDeps } from "../../deps";
 import type { Sql } from "../../platform/db";
@@ -227,16 +228,26 @@ export class OrderService {
         }
 
         const qt = consumed.quote;
+        if (qt.surgeMultiplier >= 1.5 && !body.surgeConfirmed) {
+          throw new DomainError(
+            "SURGE_CONFIRMATION_REQUIRED",
+            `Требуется явное подтверждение повышенного коэффициента спроса ×${qt.surgeMultiplier.toFixed(1)}`,
+            409,
+            { surgeMultiplier: qt.surgeMultiplier },
+          );
+        }
         if (this.devCommitDelayMs > 0) {
           await new Promise((r) => setTimeout(r, this.devCommitDelayMs));
         }
+
+        const pickupH3R8 = pointToH3Cell(qt.pickup, 8);
 
         // 3. Создаём заказ сразу в статусе searching (version = 1)
         await q`
           insert into orders.orders (
             id, passenger_id, service_area_id, vehicle_class, status, version,
             quote_id, tariff_id, price_minor, currency, price_breakdown, surge_multiplier,
-            pickup, pickup_snapped, pickup_title, pickup_entrance, pickup_comment,
+            pickup, pickup_snapped, pickup_title, pickup_entrance, pickup_comment, pickup_h3_r8,
             dropoff, dropoff_snapped, dropoff_title,
             route_distance_m, route_duration_s, route_polyline6,
             payment_method, created_at, search_deadline_at
@@ -259,6 +270,7 @@ export class OrderService {
             ${qt.pickupTitle},
             ${body.pickupEntrance ?? null},
             ${body.pickupComment ?? null},
+            ${pickupH3R8},
             ST_SetSRID(ST_MakePoint(${qt.dropoff.lon}, ${qt.dropoff.lat}), 4326)::geography,
             ST_SetSRID(ST_MakePoint(${qt.dropoffSnapped.lon}, ${qt.dropoffSnapped.lat}), 4326)::geography,
             ${qt.dropoffTitle},

@@ -8,6 +8,7 @@ import type {
   QuoteOption,
   QuoteStatusResponse,
   ServiceAreaFeature,
+  SurgeQuoteInfo,
 } from "@taxi/contracts";
 import { isPointInMultiPolygon } from "@taxi/geo";
 import type { AppDeps } from "../../deps";
@@ -27,6 +28,7 @@ import {
 } from "./tariffs.repository";
 
 const QUOTE_TTL_S = 300; // 5 минут
+const SURGE_QUOTE_TTL_S = 120; // 2 минуты при активном surge (§11.1-E)
 const QUOTES_RATE_BUCKET = { capacity: 10, refillPerSec: 2, ttlS: 60 };
 
 function matchZoneSurcharges(
@@ -51,11 +53,24 @@ function matchZoneSurcharges(
 }
 
 export type NearestEtaLookup = (lat: number, lon: number, vehicleClass: string) => Promise<number | null>;
+export type SurgeQuoteLookup = (
+  areaCode: string,
+  pickup: LatLon,
+) => Promise<{
+  multiplier: number;
+  cell: string;
+  version: number;
+  requiresConfirmation: boolean;
+  explanation: string;
+}>;
+export type DemandRecorderFn = (areaCode: string, pickup: LatLon, userId: string) => Promise<unknown>;
 
 export class PricingService {
   private readonly deps: Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log">;
   private readonly routing: RoutingService;
   private nearestEtaLookup?: NearestEtaLookup;
+  private surgeLookup?: SurgeQuoteLookup;
+  private demandRecorder?: DemandRecorderFn;
 
   constructor(deps: Pick<AppDeps, "config" | "sql" | "redis" | "clock" | "log">, routing: RoutingService) {
     this.deps = deps;
@@ -64,6 +79,11 @@ export class PricingService {
 
   setNearestEtaLookup(fn: NearestEtaLookup): void {
     this.nearestEtaLookup = fn;
+  }
+
+  setSurgeHooks(hooks: { lookup: SurgeQuoteLookup; recordDemand: DemandRecorderFn }): void {
+    this.surgeLookup = hooks.lookup;
+    this.demandRecorder = hooks.recordDemand;
   }
 
   private async resolveArea(requestedCode?: string): Promise<ServiceAreaFeature> {
@@ -187,13 +207,36 @@ export class PricingService {
 
     const surcharges = matchZoneSurcharges(bundle.zoneSurcharges, body.pickup, body.dropoff);
     const quoteGroupId = newId();
-    const expiresAt = new Date(now.getTime() + QUOTE_TTL_S * 1_000);
+
+    // Фаза 11: записываем уникальный сигнал спроса (HLL) и читаем коэффициент surge для точки подачи
+    if (this.demandRecorder) {
+      await this.demandRecorder(pickupArea.properties.code, body.pickup, userId).catch(() => undefined);
+    }
+    const surgeCtx = this.surgeLookup
+      ? await this.surgeLookup(pickupArea.properties.code, body.pickup).catch(() => null)
+      : null;
+    const surgeMultiplier = surgeCtx?.multiplier ?? 1.0;
+    const ttlS = surgeMultiplier > 1.0 ? SURGE_QUOTE_TTL_S : QUOTE_TTL_S;
+    const expiresAt = new Date(now.getTime() + ttlS * 1_000);
     const orderable = !routeRes.approximate;
 
     const dbRecords: QuoteInsertRecord[] = [];
     const options: QuoteOption[] = [];
 
     for (const tariff of bundle.tariffs) {
+      const baseCalc =
+        surgeMultiplier > 1.0
+          ? calculateFare({
+              tariff,
+              distanceM: chosenRoute.distanceM,
+              durationS: chosenRoute.durationS,
+              etaFactor: etaResolved.etaFactor,
+              zoneSurcharges: surcharges,
+              dropoffOutsideServiceArea,
+              surgeMultiplier: 1.0,
+            })
+          : null;
+
       const calc = calculateFare({
         tariff,
         distanceM: chosenRoute.distanceM,
@@ -201,7 +244,20 @@ export class PricingService {
         etaFactor: etaResolved.etaFactor,
         zoneSurcharges: surcharges,
         dropoffOutsideServiceArea,
+        surgeMultiplier,
       });
+
+      const surgeInfo: SurgeQuoteInfo | undefined =
+        surgeCtx && surgeMultiplier > 1.0
+          ? {
+              multiplier: surgeMultiplier,
+              cell: surgeCtx.cell,
+              version: surgeCtx.version,
+              requiresConfirmation: surgeCtx.requiresConfirmation,
+              basePriceMinor: baseCalc?.priceMinor ?? calc.priceMinor,
+              explanation: surgeCtx.explanation,
+            }
+          : undefined;
 
       const quoteId = newId();
       dbRecords.push({
@@ -221,6 +277,9 @@ export class PricingService {
         routeDurationS: chosenRoute.durationS,
         etaFactor: etaResolved.etaFactor,
         routePolyline6: chosenRoute.polyline6,
+        surgeMultiplier,
+        surgeVersion: surgeCtx?.version ?? null,
+        surgeCell: surgeCtx?.cell ?? null,
         priceMinor: calc.priceMinor,
         currency: tariff.currency,
         breakdown: calc.breakdown,
@@ -245,6 +304,7 @@ export class PricingService {
         orderable,
         approximate: routeRes.approximate,
         etaToPickupS,
+        ...(surgeInfo ? { surge: surgeInfo } : {}),
         breakdown: calc.breakdown,
       });
     }

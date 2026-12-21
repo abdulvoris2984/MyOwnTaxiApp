@@ -138,6 +138,8 @@ export const CreateOrderBody = z.object({
   pickupEntrance: z.string().trim().max(40).nullable().optional(),
   pickupComment: z.string().trim().max(300).nullable().optional(),
   paymentMethod: PaymentMethod.default("cash"),
+  /** Явное согласие пассажира на повышенный коэффициент спроса (при surge >= 1.5, Фаза 11). */
+  surgeConfirmed: z.boolean().optional(),
 });
 export type CreateOrderBody = z.infer<typeof CreateOrderBody>;
 

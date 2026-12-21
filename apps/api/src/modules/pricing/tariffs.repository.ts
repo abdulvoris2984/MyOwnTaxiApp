@@ -265,6 +265,9 @@ export type QuoteInsertRecord = {
   routeDurationS: number;
   etaFactor: number;
   routePolyline6: string;
+  surgeMultiplier?: number;
+  surgeVersion?: number | null;
+  surgeCell?: string | null;
   priceMinor: number;
   currency: string;
   breakdown: unknown;
@@ -283,7 +286,7 @@ export async function insertQuoteGroup(sql: Sql, records: readonly QuoteInsertRe
           id, quote_group_id, user_id, service_area_id, vehicle_class, tariff_id,
           pickup, dropoff, pickup_snapped, dropoff_snapped, pickup_title, dropoff_title,
           route_distance_m, route_duration_s, eta_factor, route_polyline6,
-          surge_multiplier, price_minor, currency, breakdown, approximate,
+          surge_multiplier, surge_version, surge_cell, price_minor, currency, breakdown, approximate,
           created_at, expires_at
         )
         values (
@@ -303,7 +306,9 @@ export async function insertQuoteGroup(sql: Sql, records: readonly QuoteInsertRe
           ${r.routeDurationS},
           ${r.etaFactor},
           ${r.routePolyline6},
-          1.00,
+          ${r.surgeMultiplier ?? 1.0},
+          ${r.surgeVersion ?? null},
+          ${r.surgeCell ?? null},
           ${r.priceMinor},
           ${r.currency},
           ${q.json(r.breakdown as never)},

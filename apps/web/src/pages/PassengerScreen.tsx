@@ -391,6 +391,7 @@ function PassengerScreenInner() {
             pickupEntrance: pickup?.entrance ?? undefined,
             pickupComment: pickup?.driverComment ?? undefined,
             paymentMethod: "cash",
+            surgeConfirmed: Boolean(option.surge?.requiresConfirmation),
           },
         },
         {

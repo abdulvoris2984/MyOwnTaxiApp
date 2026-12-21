@@ -27,6 +27,7 @@ import { PaymentsService, registerPaymentRoutes } from "./modules/payments";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
+import { registerSurgeRoutes, SurgeService } from "./modules/surge";
 import { registerTrackingRoutes, TrackingService } from "./modules/tracking";
 import { registerTripRoutes, TripService } from "./modules/trip";
 import { registerErrorHandling } from "./platform/errors";
@@ -53,6 +54,7 @@ export async function buildApp(deps: AppDeps) {
   const dispatch = deps.dispatch ?? new DispatchService(deps, orders, routing, realtime, tracking);
   const trip = deps.trip ?? new TripService(deps, orders, routing, realtime, tracking);
   const payments = deps.payments ?? new PaymentsService(deps, orders, realtime);
+  const surge = deps.surge ?? new SurgeService(deps, realtime);
   const fullDeps: AppDeps = {
     ...deps,
     geocoding,
@@ -68,10 +70,15 @@ export async function buildApp(deps: AppDeps) {
     dispatch,
     trip,
     payments,
+    surge,
   };
 
-  // Интеграция Фазы 6: карточки тарифов показывают ETA ближайшей машины, а WS принимает GPS и подписки карты
+  // Интеграция Фазы 6 и Фазы 11: ETA ближайшей машины, запись спроса (HLL) и динамический коэффициент surge
   pricing.setNearestEtaLookup((lat, lon, vehicleClass) => tracking.getNearestEtaForPickup(lat, lon, vehicleClass));
+  pricing.setSurgeHooks({
+    lookup: (areaCode, pickup) => surge.getSurgeForPoint(areaCode, pickup),
+    recordDemand: (areaCode, pickup, userId) => surge.recordQuoteDemand(areaCode, pickup, userId),
+  });
   tracking.attachToRealtime(realtime);
 
   // Интеграция Фаз 4 и 5: отзыв сессии → мгновенное отключение WS-вкладок на всех инстансах
@@ -122,8 +129,10 @@ export async function buildApp(deps: AppDeps) {
     await realtime.attach(app.server);
     orders.startBackgroundWorkers();
     dispatch.startBackgroundWorkers();
+    surge.startBackgroundJob();
   });
   app.addHook("onClose", async () => {
+    surge.stop();
     await dispatch.stop();
     await orders.stop();
     await tracking.stop();
@@ -177,6 +186,7 @@ export async function buildApp(deps: AppDeps) {
   registerDispatchRoutes(app, fullDeps);
   registerTripRoutes(app, fullDeps);
   registerPaymentRoutes(app, fullDeps);
+  registerSurgeRoutes(app, fullDeps);
   if (!isProduction)
     registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking, orders });
 
