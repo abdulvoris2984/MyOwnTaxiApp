@@ -24,9 +24,11 @@ import { DevFinanceTab } from "./dev/DevFinanceTab";
 import { DevOrdersTab } from "./dev/DevOrdersTab";
 import { DevPerfTab } from "./dev/DevPerfTab";
 import { DevRealtimeTab } from "./dev/DevRealtimeTab";
+import { DevSecurityTab } from "./dev/DevSecurityTab";
 import { DevSurgeTab } from "./dev/DevSurgeTab";
 
 type DevTab =
+  | "security"
   | "perf"
   | "surge"
   | "finance"
@@ -722,6 +724,15 @@ export function DevScreen() {
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "security"}
+          className={`btn ${tab === "security" ? "btn--accent" : ""}`}
+          onClick={() => setTab("security")}
+        >
+          🛡 Безопасность и Метрики (Фаза 14)
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "perf"}
           className={`btn ${tab === "perf" ? "btn--accent" : ""}`}
           onClick={() => setTab("perf")}
@@ -811,6 +822,7 @@ export function DevScreen() {
         </button>
       </div>
 
+      {tab === "security" && <DevSecurityTab />}
       {tab === "perf" && <DevPerfTab />}
       {tab === "surge" && <DevSurgeTab />}
       {tab === "finance" && <DevFinanceTab />}

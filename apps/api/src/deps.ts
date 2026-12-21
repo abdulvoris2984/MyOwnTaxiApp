@@ -8,6 +8,7 @@ import type { PaymentsService } from "./modules/payments";
 import type { PricingService } from "./modules/pricing";
 import type { RealtimeService } from "./modules/realtime";
 import type { RoutingService } from "./modules/routing";
+import type { SecurityService } from "./modules/security";
 import type { SurgeService } from "./modules/surge";
 import type { TrackingService } from "./modules/tracking";
 import type { TripService } from "./modules/trip";
@@ -15,6 +16,7 @@ import type { Clock } from "./platform/clock";
 import type { Config } from "./platform/config";
 import type { Sql } from "./platform/db";
 import type { EventLoopMonitor } from "./platform/event-loop";
+import type { MetricsRegistry } from "./platform/metrics/registry";
 
 /**
  * Всё, что нужно приложению извне. buildApp получает зависимости параметром,
@@ -46,4 +48,6 @@ export type AppDeps = {
   trip?: TripService;
   payments?: PaymentsService;
   surge?: SurgeService;
+  security?: SecurityService;
+  metrics?: MetricsRegistry;
 };

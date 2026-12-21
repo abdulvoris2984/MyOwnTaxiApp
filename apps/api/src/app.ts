@@ -27,11 +27,13 @@ import { PaymentsService, registerPaymentRoutes } from "./modules/payments";
 import { PricingService, registerPricingRoutes } from "./modules/pricing";
 import { RealtimeService, registerRealtimeRoutes } from "./modules/realtime";
 import { RoutingService, registerRoutingRoutes } from "./modules/routing";
+import { registerSecurityRoutes, SecurityService } from "./modules/security";
 import { registerSurgeRoutes, SurgeService } from "./modules/surge";
 import { registerTrackingRoutes, TrackingService } from "./modules/tracking";
 import { registerTripRoutes, TripService } from "./modules/trip";
 import { registerErrorHandling } from "./platform/errors";
 import { createHttpApp } from "./platform/http";
+import { MetricsRegistry } from "./platform/metrics/registry";
 import { registerRequestContext } from "./platform/request-context";
 
 /**
@@ -55,6 +57,8 @@ export async function buildApp(deps: AppDeps) {
   const trip = deps.trip ?? new TripService(deps, orders, routing, realtime, tracking);
   const payments = deps.payments ?? new PaymentsService(deps, orders, realtime);
   const surge = deps.surge ?? new SurgeService(deps, realtime);
+  const metrics = deps.metrics ?? new MetricsRegistry();
+  const security = deps.security ?? new SecurityService(deps);
   const fullDeps: AppDeps = {
     ...deps,
     geocoding,
@@ -71,6 +75,8 @@ export async function buildApp(deps: AppDeps) {
     trip,
     payments,
     surge,
+    security,
+    metrics,
   };
 
   // Интеграция Фазы 6 и Фазы 11: ETA ближайшей машины, запись спроса (HLL) и динамический коэффициент surge
@@ -145,14 +151,53 @@ export async function buildApp(deps: AppDeps) {
   registerErrorHandling(app);
   registerAuth(app);
 
-  // Базовые security-заголовки. CSP выключен: API отдаёт JSON, а Swagger UI в dev требует inline-скриптов (вернёмся в Фазе 14).
-  await app.register(helmet, { contentSecurityPolicy: false });
-  // Разрешаем запросы с фронтенда (другой порт = другой origin) и даём ему прочитать x-request-id и retry-after.
+  // Фаза 14: сбор RED-метрик Prometheus по шаблону маршрута (без взрыва кардинальности)
+  const reqStartTimes = new WeakMap<object, number>();
+  app.addHook("onRequest", async (req) => {
+    reqStartTimes.set(req, performance.now());
+  });
+  app.addHook("onResponse", async (req, reply) => {
+    const started = reqStartTimes.get(req);
+    const route = req.routeOptions?.url ?? "unmatched";
+    if (route === "/metrics") return;
+    const status = String(reply.statusCode);
+    metrics.incCounter("http_requests_total", { method: req.method, route, status });
+    if (started !== undefined) {
+      metrics.observeHistogram(
+        "http_request_duration_seconds",
+        { method: req.method, route },
+        (performance.now() - started) / 1000,
+      );
+    }
+  });
+
+  // Фаза 14: заголовки безопасности (CSP с поддержкой MapLibre worker blob:, HSTS в prod, Referrer-Policy, Permissions-Policy)
+  await app.register(helmet, {
+    referrerPolicy: { policy: "no-referrer" },
+    hsts: isProduction ? { maxAge: 31_536_000, includeSubDomains: true } : false,
+    contentSecurityPolicy: isProduction
+      ? {
+          directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", "data:", "blob:"],
+            workerSrc: ["'self'", "blob:"],
+            connectSrc: ["'self'", "ws:", "wss:"],
+            frameAncestors: ["'none'"],
+          },
+        }
+      : false,
+  });
+  app.addHook("onSend", async (_req, reply) => {
+    reply.header("permissions-policy", "geolocation=(self), camera=(), microphone=()");
+  });
+  // Разрешаем запросы с фронтенда (другой порт = другой origin) и даём ему прочитать x-request-id, x-trace-id и retry-after.
   // Методы перечисляем явно: по умолчанию @fastify/cors разрешает только GET/HEAD/POST, и браузер блокирует PUT.
   await app.register(cors, {
     origin: deps.config.corsOrigins,
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
-    exposedHeaders: ["x-request-id", "retry-after"],
+    exposedHeaders: ["x-request-id", "x-trace-id", "traceparent", "retry-after"],
     // cookie (refresh) нужен только для same-origin через прокси Vite; кросс-доменные запросы его не получат
     credentials: false,
   });
@@ -189,6 +234,7 @@ export async function buildApp(deps: AppDeps) {
   registerTripRoutes(app, fullDeps);
   registerPaymentRoutes(app, fullDeps);
   registerSurgeRoutes(app, fullDeps);
+  registerSecurityRoutes(app, fullDeps, security);
   if (!isProduction)
     registerDevRoutes(app, fullDeps, { geocoding, routing, pricing, drivers, realtime, tracking, orders });
 
