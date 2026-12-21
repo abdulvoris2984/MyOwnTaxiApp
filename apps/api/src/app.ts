@@ -128,7 +128,9 @@ export async function buildApp(deps: AppDeps) {
   app.addHook("onListen", async () => {
     await realtime.attach(app.server);
     orders.startBackgroundWorkers();
-    dispatch.startBackgroundWorkers();
+    if (process.env.DISPATCH_IN_PROCESS !== "false") {
+      dispatch.startBackgroundWorkers();
+    }
     surge.startBackgroundJob();
   });
   app.addHook("onClose", async () => {

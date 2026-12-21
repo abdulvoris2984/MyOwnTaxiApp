@@ -1,0 +1,19 @@
+{
+  "name": "@taxi/dispatch-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Выделенный процесс диспетчеризации и батч-матчинга (Фаза 12)",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=../../.env src/worker.ts",
+    "start": "tsx --env-file=../../.env src/worker.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@taxi/api": "^0.1.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}

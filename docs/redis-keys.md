@@ -62,6 +62,7 @@
 | `surge:{area}:current` / `surge:{area}:meta` | Hash | 120 с (fail-safe TTL) | `modules/surge/surge.service.ts` | опубликованные коэффициенты surge ≠ ×1,0 и версия | **fail-safe:** истекает через 120 с и возвращает цены к ×1,0 |
 | `surge:override:{area}:{h3}` | String | настраивается | `modules/surge/surge.service.ts` | ручной dev-override коэффициента для тестирования | вернётся к расчётному коэффициенту |
 | `lock:job:surge:{area}` | String (UUIDv7-токен) | 25 с | `modules/surge/surge.service.ts` | единственный расчётчик surge на зону в кластере | другой инстанс подхватит следующий тик |
+| `lock:dispatch:batch` | String (UUIDv7-токен) | 4 с | `modules/dispatch/dispatch.service.ts` | единственный запускающий окно батч-матчинга в кластере | следующий тик подхватит другой воркер |
 
 Суффикс `v1` (или состав хэша параметров) фиксирует версию формата: поменяли структуру значения → новый суффикс, старый кэш истечёт сам.
 

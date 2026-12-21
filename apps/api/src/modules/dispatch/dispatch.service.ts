@@ -2,16 +2,21 @@ import type {
   AcceptOfferResponse,
   CurrentOfferResponse,
   DeclineReason,
+  DispatchBatchDetailResponse,
+  DispatchBatchMatchDto,
+  DispatchBatchSummaryDto,
   DispatchCandidateSnapshot,
   DispatchChaosDto,
   DispatchConfigDto,
   DispatchMetricsResponse,
   DispatchSessionInspectResponse,
+  DriverDestinationDto,
   DriverOfferDto,
   InvariantsReportResponse,
   OrderDto,
 } from "@taxi/contracts";
 import { haversineMeters } from "@taxi/geo";
+import { FORBIDDEN_COST, solveBatchWithUnmatchedPenalty, solveGreedy } from "@taxi/matching";
 import { Queue, Worker } from "bullmq";
 import type { AppDeps } from "../../deps";
 import { DomainError } from "../../platform/errors";
@@ -120,6 +125,12 @@ export class DispatchService {
     allowClassUpgrade: false,
     broadcastFanout: 3,
     declineCooldownS: 0,
+    batchWindowS: 3,
+    solver: "hungarian",
+    maxEtaS: 900,
+    chaining: true,
+    solverBudgetMs: 500,
+    waitPenaltyWeight: 0.5,
   };
 
   private chaos: DispatchChaosDto = {
@@ -136,6 +147,7 @@ export class DispatchService {
   private offerTimeoutQueue: Queue<{ offerId: string }> | null = null;
   private offerTimeoutWorker: Worker<{ offerId: string }> | null = null;
   private reconcileTimer: ReturnType<typeof setInterval> | null = null;
+  private batchTimer: ReturnType<typeof setInterval> | null = null;
   private reconcilerFixes = 0;
 
   constructor(
@@ -220,9 +232,24 @@ export class DispatchService {
       }, RECONCILE_INTERVAL_MS);
       this.reconcileTimer.unref();
     }
+
+    if (!this.batchTimer) {
+      this.batchTimer = setInterval(() => {
+        if (this.config.strategy === "batch") {
+          void this.runBatchCycle(this.deps.config.serviceArea).catch((err) =>
+            this.deps.log.warn({ err }, "batch dispatch cycle error"),
+          );
+        }
+      }, 3_000);
+      this.batchTimer.unref();
+    }
   }
 
   async stop(): Promise<void> {
+    if (this.batchTimer) {
+      clearInterval(this.batchTimer);
+      this.batchTimer = null;
+    }
     if (this.reconcileTimer) {
       clearInterval(this.reconcileTimer);
       this.reconcileTimer = null;
@@ -300,6 +327,10 @@ export class DispatchService {
       excludedDriverIds: orderRow.excludedDriverIds ?? [],
       now,
     });
+    if (this.config.strategy === "batch") {
+      // В стратегии batch заказ подхватит ближайший батч-цикл
+      return;
+    }
     await this.scheduleDispatchStep(orderId, `start-${orderRow.version}`, 0);
   }
 
@@ -1111,6 +1142,464 @@ export class DispatchService {
       createdAt: offer.createdAt.toISOString(),
       expiresAt: offer.expiresAt.toISOString(),
       serverTime: now.toISOString(),
+    };
+  }
+
+  // === Фаза 12: Батч-матчинг (Венгерский алгоритм), фильтр «еду домой» и история батчей ===
+
+  async getDriverDestination(driverId: string): Promise<DriverDestinationDto> {
+    const today = this.deps.clock.now().toISOString().slice(0, 10);
+    const [row] = await this.deps.sql<
+      Array<{ lat: number; lon: number; active: boolean; usesOnDay: string; usesCount: number }>
+    >`
+      select lat, lon, active, uses_on_day::text as "usesOnDay", uses_count as "usesCount"
+      from dispatch.driver_destinations
+      where driver_id = ${driverId}::uuid
+    `;
+    if (!row) return { active: false, lat: null, lon: null, usesLeftToday: 2 };
+    const usedToday = row.usesOnDay.slice(0, 10) === today ? row.usesCount : 0;
+    return {
+      active: row.active,
+      lat: row.active ? row.lat : null,
+      lon: row.active ? row.lon : null,
+      usesLeftToday: Math.max(0, 2 - usedToday),
+    };
+  }
+
+  async setDriverDestination(driverId: string, lat: number, lon: number): Promise<DriverDestinationDto> {
+    const now = this.deps.clock.now();
+    const today = now.toISOString().slice(0, 10);
+    const current = await this.getDriverDestination(driverId);
+    if (current.usesLeftToday <= 0) {
+      throw new DomainError("DESTINATION_LIMIT_REACHED", "Лимит фильтра «Домой» (2 раза в сутки) исчерпан", 409);
+    }
+
+    const nextCount = 2 - current.usesLeftToday + 1;
+    await this.deps.sql`
+      insert into dispatch.driver_destinations (driver_id, lat, lon, set_at, active, uses_on_day, uses_count)
+      values (${driverId}::uuid, ${lat}, ${lon}, ${now}, true, ${today}::date, ${nextCount})
+      on conflict (driver_id) do update set
+        lat = excluded.lat,
+        lon = excluded.lon,
+        set_at = excluded.set_at,
+        active = true,
+        uses_on_day = excluded.uses_on_day,
+        uses_count = excluded.uses_count
+    `;
+
+    return { active: true, lat, lon, usesLeftToday: Math.max(0, 2 - nextCount) };
+  }
+
+  async clearDriverDestination(driverId: string): Promise<DriverDestinationDto> {
+    await this.deps.sql`
+      update dispatch.driver_destinations set active = false where driver_id = ${driverId}::uuid
+    `;
+    return this.getDriverDestination(driverId);
+  }
+
+  /**
+   * Один цикл глобального батч-матчинга по зоне обслуживания (под арендой `lock:job:dispatch:batch:{area}`).
+   * Собирает все ищущие заказы без pending-оффера и свободных водителей, строит матрицу ETA (с фильтром «домой»
+   * и blocked_pairs), решает венгерским алгоритмом с unmatchedPenalty против голодания и сравнивает с жадным!
+   */
+  async runBatchCycle(areaCode?: string): Promise<DispatchBatchSummaryDto | null> {
+    const area = areaCode ?? this.deps.config.serviceArea;
+    const tTotal0 = performance.now();
+
+    const lease = await withLease(this.deps.redis, `dispatch:batch:${area}`, 10_000, async () => {
+      const now = this.deps.clock.now();
+      const [areaRow] = await this.deps.sql<Array<{ id: string }>>`
+        select id from geo.service_areas where code = ${area} limit 1
+      `;
+      if (!areaRow) return null;
+
+      // 1. Все ищущие заказы зоны без активного pending-оффера
+      const orderRows = await this.deps.sql<
+        Array<{
+          id: string;
+          passengerId: string;
+          vehicleClass: string;
+          pickupLat: number;
+          pickupLon: number;
+          dropoffLat: number;
+          dropoffLon: number;
+          createdAt: Date;
+          excludedDriverIds: string[] | null;
+        }>
+      >`
+        select
+          o.id,
+          o.passenger_id as "passengerId",
+          o.vehicle_class as "vehicleClass",
+          st_y(o.pickup_snapped::geometry) as "pickupLat",
+          st_x(o.pickup_snapped::geometry) as "pickupLon",
+          st_y(o.dropoff_snapped::geometry) as "dropoffLat",
+          st_x(o.dropoff_snapped::geometry) as "dropoffLon",
+          o.created_at as "createdAt",
+          coalesce(s.excluded_driver_ids, '{}'::uuid[]) as "excludedDriverIds"
+        from orders.orders o
+        left join dispatch.dispatch_sessions s on s.order_id = o.id
+        where o.service_area_id = ${areaRow.id}::uuid
+          and o.status = 'searching'
+          and not exists (
+            select 1 from dispatch.offers f
+            where f.order_id = o.id and f.status = 'pending'
+          )
+        order by o.created_at asc
+        limit 80
+      `;
+      if (orderRows.length === 0) return null;
+
+      // 2. Все онлайн-водители зоны со статусом online и свежим GPS
+      const onlineIds = await this.deps.redis.zrange(geoOnlineKey(area), 0, -1);
+      if (onlineIds.length === 0) return null;
+
+      const pipe = this.deps.redis.pipeline();
+      for (const id of onlineIds) pipe.hgetall(driverStateKey(id));
+      const statesRes = (await pipe.exec()) ?? [];
+
+      const nowMs = now.getTime();
+      const drivers: Array<{
+        driverId: string;
+        vehicleId: string;
+        vehicleClass: string;
+        area: string;
+        lat: number;
+        lon: number;
+        headingDeg: number | null;
+        idleMin: number;
+      }> = [];
+
+      for (let i = 0; i < onlineIds.length; i++) {
+        const driverId = onlineIds[i];
+        const st = (statesRes[i]?.[1] ?? {}) as Record<string, string>;
+        if (!driverId || st.status !== "online" || !st.vehicleId) continue;
+        const receivedAtMs = Number(st.receivedAtMs ?? 0);
+        if (receivedAtMs > 0 && nowMs - receivedAtMs > FRESHNESS_MAX_MS) continue;
+        const lat = Number(st.lat ?? 0);
+        const lon = Number(st.lon ?? 0);
+        if (lat === 0 && lon === 0) continue;
+        const startedAtMs = st.startedAt ? new Date(st.startedAt).getTime() : nowMs;
+        drivers.push({
+          driverId,
+          vehicleId: st.vehicleId,
+          vehicleClass: st.vehicleClass || "econom",
+          area: st.area || area,
+          lat,
+          lon,
+          headingDeg: Number(st.speedMps ?? 0) >= 1.5 ? Number(st.headingDeg ?? 0) : null,
+          idleMin: Math.max(0, (nowMs - startedAtMs) / 60_000),
+        });
+      }
+      if (drivers.length === 0) return null;
+
+      // Загружаем blocked_pairs и активные фильтры «домой»
+      const [blockedRows, destRows] = await Promise.all([
+        this.deps.sql<Array<{ passengerId: string; driverId: string }>>`
+          select passenger_id as "passengerId", driver_id as "driverId" from dispatch.blocked_pairs
+        `,
+        this.deps.sql<Array<{ driverId: string; lat: number; lon: number }>>`
+          select driver_id as "driverId", lat, lon from dispatch.driver_destinations where active = true
+        `,
+      ]);
+      const blockedSet = new Set(blockedRows.map((b) => `${b.passengerId}:${b.driverId}`));
+      const homeByDriver = new Map(destRows.map((d) => [d.driverId, { lat: d.lat, lon: d.lon }]));
+
+      // 3. Строим матрицу стоимостей orders × drivers через OSRM /table (или haversine fallback)
+      const tOsrm0 = performance.now();
+      const maxRadiusM = this.config.radiiM[this.config.radiiM.length - 1] ?? 5000;
+      const etaMatrix: number[][] = Array.from({ length: orderRows.length }, () =>
+        new Array<number>(drivers.length).fill(FORBIDDEN_COST),
+      );
+      const distMatrix: number[][] = Array.from({ length: orderRows.length }, () =>
+        new Array<number>(drivers.length).fill(0),
+      );
+      const costMatrix: number[][] = Array.from({ length: orderRows.length }, () =>
+        new Array<number>(drivers.length).fill(FORBIDDEN_COST),
+      );
+
+      let validPairs = 0;
+      for (let oi = 0; oi < orderRows.length; oi++) {
+        const ord = orderRows[oi];
+        if (!ord) continue;
+        const pickup = { lat: ord.pickupLat, lon: ord.pickupLon };
+        const dropoff = { lat: ord.dropoffLat, lon: ord.dropoffLon };
+        const excl = new Set(ord.excludedDriverIds ?? []);
+
+        const eligibleIdx: number[] = [];
+        for (let di = 0; di < drivers.length; di++) {
+          const drv = drivers[di];
+          if (!drv) continue;
+          if (drv.vehicleClass !== ord.vehicleClass) continue;
+          if (excl.has(drv.driverId) || blockedSet.has(`${ord.passengerId}:${drv.driverId}`)) continue;
+          const straightM = haversineMeters({ lat: drv.lat, lon: drv.lon }, pickup);
+          if (straightM > maxRadiusM) continue;
+
+          // Фильтр «еду домой» (§12.1-F): назначение должно приблизить водителя к дому (dist(B, home) <= dist(drv, home) * 0.7)
+          const home = homeByDriver.get(drv.driverId);
+          if (home) {
+            const distNow = haversineMeters({ lat: drv.lat, lon: drv.lon }, home);
+            const distAfter = haversineMeters(dropoff, home);
+            if (distAfter > distNow * 0.7) continue;
+          }
+          eligibleIdx.push(di);
+        }
+
+        if (eligibleIdx.length === 0) continue;
+
+        let etas: Array<{ durationS: number | null; distanceM: number | null }>;
+        try {
+          etas = await this.routing.computeEtaToPickup(
+            eligibleIdx.map((di) => ({ lat: drivers[di]?.lat ?? 0, lon: drivers[di]?.lon ?? 0 })),
+            pickup,
+            eligibleIdx.map((di) => drivers[di]?.headingDeg ?? null),
+          );
+        } catch {
+          etas = eligibleIdx.map((di) => {
+            const d = Math.round(
+              haversineMeters({ lat: drivers[di]?.lat ?? 0, lon: drivers[di]?.lon ?? 0 }, pickup) * 1.35,
+            );
+            return { distanceM: d, durationS: Math.max(30, Math.round(d / 8.5)) };
+          });
+        }
+
+        for (let k = 0; k < eligibleIdx.length; k++) {
+          const di = eligibleIdx[k] as number;
+          const cell = etas[k];
+          const drv = drivers[di];
+          if (!cell || cell.durationS === null || cell.distanceM === null || !drv) continue;
+          if (cell.durationS > this.config.maxEtaS) continue;
+
+          const idleAdj = Math.min(60, Math.round(this.config.idleBonusWeight * Math.min(drv.idleMin, 20) * 0.2));
+          const costS = Math.max(1, cell.durationS - idleAdj);
+          (etaMatrix[oi] as number[])[di] = cell.durationS;
+          (distMatrix[oi] as number[])[di] = cell.distanceM;
+          (costMatrix[oi] as number[])[di] = costS;
+          validPairs += 1;
+        }
+      }
+      const osrmMs = Math.round(performance.now() - tOsrm0);
+
+      // 4. Решаем задачу о назначениях (Венгерский алгоритм с unmatchedPenalty + жадная база для сравнения)
+      const tSolve0 = performance.now();
+      const unmatchedPenalties = orderRows.map((o) => {
+        const waitedS = Math.max(0, (nowMs - o.createdAt.getTime()) / 1000);
+        return this.config.maxEtaS + this.config.waitPenaltyWeight * waitedS;
+      });
+
+      const greedyRes = solveGreedy(costMatrix, this.config.maxEtaS + 1);
+      let chosenRes = greedyRes;
+      let solverUsed: "hungarian" | "greedy" | "greedy_fallback" = "greedy";
+
+      if (this.config.solver === "hungarian") {
+        if (osrmMs > this.config.solverBudgetMs) {
+          solverUsed = "greedy_fallback";
+        } else {
+          chosenRes = solveBatchWithUnmatchedPenalty(costMatrix, unmatchedPenalties);
+          solverUsed = "hungarian";
+        }
+      }
+      const solverMs = Math.round(performance.now() - tSolve0);
+
+      // 5. Сохраняем батч и рассылаем офферы параллельно (каждый — через Lua CAS!)
+      const batchId = newId();
+      const matches: DispatchBatchMatchDto[] = [];
+      let totalCostS = 0;
+      const greedyCostS = Math.round(greedyRes.totalCost);
+
+      await this.deps.sql`
+        insert into dispatch.batches (
+          id, service_area_id, started_at, orders_count, drivers_count, pairs_count,
+          osrm_ms, solver_ms, total_ms, solver, matched_count, total_cost_s, greedy_cost_s
+        )
+        values (
+          ${batchId}::uuid, ${areaRow.id}::uuid, ${now},
+          ${orderRows.length}, ${drivers.length}, ${validPairs},
+          ${osrmMs}, ${solverMs}, ${Math.round(performance.now() - tTotal0)},
+          ${solverUsed}, 0, 0, ${greedyCostS}
+        )
+      `;
+
+      for (const pair of chosenRes.pairs) {
+        const ord = orderRows[pair.row];
+        const drv = drivers[pair.col];
+        if (!ord || !drv) continue;
+        const etaS = etaMatrix[pair.row]?.[pair.col] ?? Math.round(pair.cost);
+        const distanceM = distMatrix[pair.row]?.[pair.col] ?? 0;
+
+        const offerId = newId();
+        const claimed = await claimDriverForOfferLua(this.deps.redis, {
+          driverId: drv.driverId,
+          area: drv.area,
+          vehicleClass: drv.vehicleClass,
+          offerId,
+          orderId: ord.id,
+        });
+        if (!claimed.ok) continue;
+
+        const expiresAt = new Date(nowMs + this.config.offerTtlS * 1000);
+        try {
+          await ensureDispatchSession(this.deps.sql, {
+            orderId: ord.id,
+            initialRadiusM: maxRadiusM,
+            strategy: "batch",
+            excludedDriverIds: ord.excludedDriverIds ?? [],
+            now,
+          });
+          const offer = await insertOffer(this.deps.sql, {
+            id: offerId,
+            orderId: ord.id,
+            driverId: drv.driverId,
+            vehicleId: drv.vehicleId,
+            round: 1,
+            rank: 1,
+            etaS,
+            distanceM,
+            score: pair.cost,
+            fence: 0,
+            createdAt: now,
+            expiresAt,
+          });
+          await this.deps.sql`
+            update dispatch.offers set batch_id = ${batchId}::uuid, strategy = 'batch' where id = ${offerId}::uuid
+          `;
+          await this.deps.sql`
+            insert into dispatch.batch_matches (batch_id, order_id, driver_id, cost_s, eta_s, chained, offer_id)
+            values (${batchId}::uuid, ${ord.id}::uuid, ${drv.driverId}::uuid, ${Math.round(pair.cost)}, ${etaS}, false, ${offerId}::uuid)
+          `;
+          await this.scheduleOfferTimeout(offerId, this.config.offerTtlS * 1000 + OFFER_GRACE_MS);
+
+          const fullOrder = await this.orders.getOrderById(ord.id);
+          if (fullOrder && !this.chaos.dropOfferEvents) {
+            await this.realtime.publishToUser("driver", drv.driverId, "offer.created", {
+              ...this.buildDriverOfferDto(offer, fullOrder, now),
+              batchId,
+              chained: false,
+            });
+          }
+
+          matches.push({
+            orderId: ord.id,
+            driverId: drv.driverId,
+            costS: Math.round(pair.cost),
+            etaS,
+            chained: false,
+            offerId,
+          });
+          totalCostS += Math.round(pair.cost);
+        } catch {
+          await this.releaseDriverToOnline(drv.driverId, offerId);
+        }
+      }
+
+      const totalMs = Math.round(performance.now() - tTotal0);
+      await this.deps.sql`
+        update dispatch.batches
+        set matched_count = ${matches.length}, total_cost_s = ${totalCostS}, total_ms = ${totalMs}
+        where id = ${batchId}::uuid
+      `;
+
+      const summary: DispatchBatchSummaryDto = {
+        id: batchId,
+        serviceAreaId: areaRow.id,
+        partitionKey: null,
+        startedAt: now.toISOString(),
+        ordersCount: orderRows.length,
+        driversCount: drivers.length,
+        pairsCount: validPairs,
+        osrmMs,
+        solverMs,
+        totalMs,
+        solver: solverUsed,
+        matchedCount: matches.length,
+        totalCostS,
+        greedyCostS,
+      };
+
+      this.realtime.publishToRoom("admin", "admin:live", "admin.dispatch.batch", summary);
+      return summary;
+    });
+
+    return lease.acquired ? lease.value : null;
+  }
+
+  async listBatches(limit = 30): Promise<DispatchBatchSummaryDto[]> {
+    const rows = await this.deps.sql<
+      Array<{
+        id: string;
+        serviceAreaId: string;
+        partitionKey: string | null;
+        startedAt: Date;
+        ordersCount: number;
+        driversCount: number;
+        pairsCount: number;
+        osrmMs: number;
+        solverMs: number;
+        totalMs: number;
+        solver: string;
+        matchedCount: number;
+        totalCostS: number;
+        greedyCostS: number | null;
+      }>
+    >`
+      select
+        id, service_area_id as "serviceAreaId", partition_key as "partitionKey",
+        started_at as "startedAt", orders_count as "ordersCount", drivers_count as "driversCount",
+        pairs_count as "pairsCount", osrm_ms as "osrmMs", solver_ms as "solverMs",
+        total_ms as "totalMs", solver, matched_count as "matchedCount",
+        total_cost_s as "totalCostS", greedy_cost_s as "greedyCostS"
+      from dispatch.batches
+      order by started_at desc
+      limit ${Math.max(1, Math.min(100, limit))}
+    `;
+    return rows.map((r) => ({
+      ...r,
+      startedAt: r.startedAt.toISOString(),
+      solver: r.solver as DispatchBatchSummaryDto["solver"],
+    }));
+  }
+
+  async getBatchDetail(batchId: string): Promise<DispatchBatchDetailResponse> {
+    const [b] = await this.deps.sql<
+      Array<{
+        id: string;
+        serviceAreaId: string;
+        partitionKey: string | null;
+        startedAt: Date;
+        ordersCount: number;
+        driversCount: number;
+        pairsCount: number;
+        osrmMs: number;
+        solverMs: number;
+        totalMs: number;
+        solver: string;
+        matchedCount: number;
+        totalCostS: number;
+        greedyCostS: number | null;
+      }>
+    >`
+      select
+        id, service_area_id as "serviceAreaId", partition_key as "partitionKey",
+        started_at as "startedAt", orders_count as "ordersCount", drivers_count as "driversCount",
+        pairs_count as "pairsCount", osrm_ms as "osrmMs", solver_ms as "solverMs",
+        total_ms as "totalMs", solver, matched_count as "matchedCount",
+        total_cost_s as "totalCostS", greedy_cost_s as "greedyCostS"
+      from dispatch.batches
+      where id = ${batchId}::uuid
+    `;
+    if (!b) throw new DomainError("NOT_FOUND", "Батч диспетчеризации не найден", 404);
+
+    const matches = await this.deps.sql<Array<DispatchBatchMatchDto>>`
+      select
+        order_id as "orderId", driver_id as "driverId", cost_s as "costS",
+        eta_s as "etaS", chained, offer_id as "offerId"
+      from dispatch.batch_matches
+      where batch_id = ${batchId}::uuid
+    `;
+
+    return {
+      batch: { ...b, startedAt: b.startedAt.toISOString(), solver: b.solver as DispatchBatchSummaryDto["solver"] },
+      matches,
     };
   }
 }

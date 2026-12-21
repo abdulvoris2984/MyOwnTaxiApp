@@ -2,9 +2,11 @@ import { useState } from "react";
 import {
   useDevDispatchConfig,
   useDevInvariants,
+  useDispatchBatches,
   useDispatchMetrics,
   useDispatchSessionInspect,
   useForceReconcile,
+  useRunBatchCycle,
   useUpdateDispatchChaos,
   useUpdateDispatchConfig,
 } from "../../api/dispatch";
@@ -16,6 +18,8 @@ export function DevDispatchTab() {
   const updateChaos = useUpdateDispatchChaos();
   const checkInv = useDevInvariants();
   const reconcile = useForceReconcile();
+  const batches = useDispatchBatches(15, true);
+  const runBatch = useRunBatchCycle();
   const [orderIdInput, setOrderIdInput] = useState("");
   const [inspectId, setInspectId] = useState<string | null>(null);
   const session = useDispatchSessionInspect(inspectId);
@@ -101,6 +105,16 @@ export function DevDispatchTab() {
               >
                 Широковещательная (тест гонок)
               </button>
+              <button
+                type="button"
+                className={`btn ${cfg.strategy === "batch" ? "btn--accent" : ""}`}
+                onClick={() => updateConfig.mutate({ strategy: "batch" })}
+              >
+                Батч (Венгерский v2)
+              </button>
+              <button type="button" className="btn" disabled={runBatch.isPending} onClick={() => runBatch.mutate()}>
+                {runBatch.isPending ? "Решаю батч…" : "Запустить батч сейчас"}
+              </button>
             </div>
             <div className="muted mono">
               TTL оффера: {cfg.offerTtlS} с · кольца: [{cfg.radiiM.join(", ")}] м · idleBonusWeight:{" "}
@@ -139,6 +153,52 @@ export function DevDispatchTab() {
           </div>
         </div>
       )}
+
+      <div className="card list">
+        <div className="card__head">Последние батчи диспетчеризации (Фаза 12)</div>
+        {batches.data && batches.data.batches.length > 0 ? (
+          <div style={{ overflowX: "auto" }}>
+            <table className="table mono" style={{ width: "100%", fontSize: 12 }}>
+              <thead>
+                <tr>
+                  <th>Время</th>
+                  <th>Солвер</th>
+                  <th>Заказы</th>
+                  <th>Водители</th>
+                  <th>Назначено</th>
+                  <th>Hungarian (с)</th>
+                  <th>Greedy (с)</th>
+                  <th>Δ выигрыш</th>
+                  <th>Время (мс)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {batches.data.batches.map((b) => {
+                  const gain =
+                    b.totalCostS !== null && b.greedyCostS !== null ? Math.round(b.greedyCostS - b.totalCostS) : null;
+                  return (
+                    <tr key={b.id}>
+                      <td>{new Date(b.startedAt).toLocaleTimeString()}</td>
+                      <td>{b.solver}</td>
+                      <td>{b.ordersCount}</td>
+                      <td>{b.driversCount}</td>
+                      <td>{b.matchedCount}</td>
+                      <td>{b.totalCostS !== null ? Math.round(b.totalCostS) : "—"}</td>
+                      <td>{b.greedyCostS !== null ? Math.round(b.greedyCostS) : "—"}</td>
+                      <td>{gain !== null ? (gain > 0 ? `-${gain} с` : `${gain} с`) : "—"}</td>
+                      <td>{b.solverMs}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="muted">
+            Батчи ещё не запускались. Включите стратегию «Батч» или нажмите «Запустить батч сейчас».
+          </div>
+        )}
+      </div>
 
       <div className="card list">
         <div className="card__head">Инспектор сессии диспетчеризации</div>

@@ -3,6 +3,7 @@ import {
   AcceptOfferResponse,
   CurrentOfferResponse,
   type DeclineReason,
+  DispatchBatchSummaryDto,
   DispatchChaosDto,
   DispatchConfigDto,
   DispatchMetricsResponse,
@@ -127,3 +128,36 @@ export const useForceReconcile = () =>
       }),
     onError: toastError,
   });
+
+export const useDispatchBatches = (limit = 15, enabled = true) =>
+  useQuery({
+    queryKey: ["admin", "dispatch", "batches", limit],
+    queryFn: () =>
+      apiRequest(`/api/v1/admin/dispatch/batches?limit=${limit}`, {
+        schema: z.object({ batches: z.array(DispatchBatchSummaryDto) }),
+      }),
+    enabled,
+    refetchInterval: 5_000,
+  });
+
+export const useRunBatchCycle = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest("/api/v1/dev/dispatch/batch/run", {
+        method: "POST",
+        schema: z.object({ batch: DispatchBatchSummaryDto.nullable() }),
+      }),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["admin", "dispatch", "batches"] });
+      qc.invalidateQueries({ queryKey: ["admin", "dispatch", "metrics"] });
+      useToasts.getState().push({
+        kind: "info",
+        title: res.batch
+          ? `Батч выполнен: назначено ${res.batch.matchedCount}/${res.batch.ordersCount}`
+          : "Нет ожидающих заказов или свободных водителей для батча",
+      });
+    },
+    onError: toastError,
+  });
+};

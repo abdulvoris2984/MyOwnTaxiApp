@@ -2,11 +2,15 @@ import {
   AcceptOfferResponse,
   CurrentOfferResponse,
   DeclineOfferBody,
+  DispatchBatchDetailResponse,
+  DispatchBatchSummaryDto,
   DispatchChaosDto,
   DispatchConfigDto,
   DispatchMetricsResponse,
   DispatchSessionInspectResponse,
+  DriverDestinationDto,
   InvariantsReportResponse,
+  SetDriverDestinationBody,
 } from "@taxi/contracts";
 import { z } from "zod";
 import type { AppDeps } from "../../deps";
@@ -70,7 +74,77 @@ export function registerDispatchRoutes(app: App, deps: AppDeps): void {
     },
   );
 
-  // --- Админ: инспектор сессии и метрики диспетчеризации ---
+  // --- Водитель: фильтр «еду домой» (Фаза 12, до 2 раз в сутки) ---
+
+  app.get(
+    "/api/v1/driver/destination",
+    {
+      preHandler: requireDriver,
+      schema: {
+        tags: ["dispatch", "driver"],
+        summary: "Состояние фильтра «еду домой»",
+        response: { 200: DriverDestinationDto },
+      },
+    },
+    async (req) => dispatch.getDriverDestination(getAuthUser(req).id),
+  );
+
+  app.put(
+    "/api/v1/driver/destination",
+    {
+      preHandler: requireDriver,
+      schema: {
+        tags: ["dispatch", "driver"],
+        summary: "Включить фильтр «еду домой» (макс. 2 использования в сутки)",
+        body: SetDriverDestinationBody,
+        response: { 200: DriverDestinationDto },
+      },
+    },
+    async (req) => dispatch.setDriverDestination(getAuthUser(req).id, req.body.lat, req.body.lon),
+  );
+
+  app.delete(
+    "/api/v1/driver/destination",
+    {
+      preHandler: requireDriver,
+      schema: {
+        tags: ["dispatch", "driver"],
+        summary: "Выключить фильтр «еду домой»",
+        response: { 200: DriverDestinationDto },
+      },
+    },
+    async (req) => dispatch.clearDriverDestination(getAuthUser(req).id),
+  );
+
+  // --- Админ: инспектор сессии, метрики и батчи (Фаза 12) ---
+
+  app.get(
+    "/api/v1/admin/dispatch/batches",
+    {
+      preHandler: requireAdmin,
+      schema: {
+        tags: ["dispatch", "admin"],
+        summary: "История батчей диспетчеризации (Венгерский алгоритм vs жадный)",
+        querystring: z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }),
+        response: { 200: z.object({ items: z.array(DispatchBatchSummaryDto) }) },
+      },
+    },
+    async (req) => ({ items: await dispatch.listBatches(req.query.limit) }),
+  );
+
+  app.get(
+    "/api/v1/admin/dispatch/batches/:id",
+    {
+      preHandler: requireAdmin,
+      schema: {
+        tags: ["dispatch", "admin"],
+        summary: "Детали батча диспетчеризации (назначенные пары, стоимости)",
+        params: IdParams,
+        response: { 200: DispatchBatchDetailResponse },
+      },
+    },
+    async (req) => dispatch.getBatchDetail(req.params.id),
+  );
 
   app.get(
     "/api/v1/admin/dispatch/sessions/:orderId",
@@ -167,6 +241,19 @@ export function registerDispatchRoutes(app: App, deps: AppDeps): void {
         },
       },
       async () => dispatch.reconcile(),
+    );
+
+    app.post(
+      "/api/v1/dev/dispatch/batch/run",
+      {
+        schema: {
+          tags: ["dev"],
+          summary: "Принудительно выполнить один цикл батч-матчинга по зоне (Фаза 12)",
+          body: z.object({ area: z.string().optional() }).optional(),
+          response: { 200: z.object({ batch: DispatchBatchSummaryDto.nullable() }) },
+        },
+      },
+      async (req) => ({ batch: await dispatch.runBatchCycle(req.body?.area) }),
     );
   }
 }

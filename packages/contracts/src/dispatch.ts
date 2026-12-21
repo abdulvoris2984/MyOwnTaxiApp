@@ -5,8 +5,11 @@ import { OrderDto } from "./orders";
 const Uuid = z.uuid();
 const Currency = z.string().min(3).max(4);
 
-export const DispatchStrategy = z.enum(["sequential", "broadcast"]);
+export const DispatchStrategy = z.enum(["sequential", "broadcast", "batch"]);
 export type DispatchStrategy = z.infer<typeof DispatchStrategy>;
+
+export const BatchSolverKind = z.enum(["hungarian", "greedy"]);
+export type BatchSolverKind = z.infer<typeof BatchSolverKind>;
 
 export const DispatchSessionStatus = z.enum(["active", "completed", "failed", "cancelled"]);
 export type DispatchSessionStatus = z.infer<typeof DispatchSessionStatus>;
@@ -131,6 +134,12 @@ export const DispatchConfigDto = z.object({
   allowClassUpgrade: z.boolean(),
   broadcastFanout: z.number().int().min(1).max(10),
   declineCooldownS: z.number().int().min(0).max(120),
+  batchWindowS: z.number().min(0.5).max(15).default(3),
+  solver: BatchSolverKind.default("hungarian"),
+  maxEtaS: z.number().int().min(120).max(3600).default(900),
+  chaining: z.boolean().default(true),
+  solverBudgetMs: z.number().int().min(1).max(5000).default(500),
+  waitPenaltyWeight: z.number().min(0).max(5).default(0.5),
 });
 export type DispatchConfigDto = z.infer<typeof DispatchConfigDto>;
 
@@ -149,3 +158,51 @@ export const InvariantsReportResponse = z.object({
   checkedAt: z.iso.datetime(),
 });
 export type InvariantsReportResponse = z.infer<typeof InvariantsReportResponse>;
+
+export const SetDriverDestinationBody = z.object({
+  lat: z.number().min(-85).max(85),
+  lon: z.number().min(-180).max(180),
+});
+export type SetDriverDestinationBody = z.infer<typeof SetDriverDestinationBody>;
+
+export const DriverDestinationDto = z.object({
+  active: z.boolean(),
+  lat: z.number().nullable(),
+  lon: z.number().nullable(),
+  usesLeftToday: z.number().int().min(0).max(2),
+});
+export type DriverDestinationDto = z.infer<typeof DriverDestinationDto>;
+
+export const DispatchBatchSummaryDto = z.object({
+  id: Uuid,
+  serviceAreaId: Uuid,
+  partitionKey: z.string().nullable(),
+  startedAt: z.iso.datetime(),
+  ordersCount: z.number().int().nonnegative(),
+  driversCount: z.number().int().nonnegative(),
+  pairsCount: z.number().int().nonnegative(),
+  osrmMs: z.number().int().nonnegative(),
+  solverMs: z.number().int().nonnegative(),
+  totalMs: z.number().int().nonnegative(),
+  solver: z.enum(["hungarian", "greedy", "greedy_fallback"]),
+  matchedCount: z.number().int().nonnegative(),
+  totalCostS: z.number().int().nonnegative(),
+  greedyCostS: z.number().int().nonnegative().nullable(),
+});
+export type DispatchBatchSummaryDto = z.infer<typeof DispatchBatchSummaryDto>;
+
+export const DispatchBatchMatchDto = z.object({
+  orderId: Uuid,
+  driverId: Uuid,
+  costS: z.number().int().nonnegative(),
+  etaS: z.number().int().nonnegative(),
+  chained: z.boolean(),
+  offerId: Uuid.nullable(),
+});
+export type DispatchBatchMatchDto = z.infer<typeof DispatchBatchMatchDto>;
+
+export const DispatchBatchDetailResponse = z.object({
+  batch: DispatchBatchSummaryDto,
+  matches: z.array(DispatchBatchMatchDto),
+});
+export type DispatchBatchDetailResponse = z.infer<typeof DispatchBatchDetailResponse>;
