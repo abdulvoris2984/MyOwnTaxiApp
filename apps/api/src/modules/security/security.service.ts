@@ -277,4 +277,51 @@ export class SecurityService {
     if (rows.length === 0) throw new DomainError("NOT_FOUND", "Активный запрос на удаление не найден", 404);
     return { userId, status: "cancelled" };
   }
+
+  /** Сохранить или обновить Web Push подписку пользователя (Фаза 15). */
+  async upsertPushSubscription(input: {
+    userId: string;
+    ns: "passenger" | "driver";
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userAgent?: string | null;
+  }) {
+    const id = newId();
+    const now = this.deps.clock.now();
+    const rows = await this.deps.sql<{ id: string; ns: string; endpoint: string }[]>`
+      INSERT INTO realtime.push_subscriptions (id, user_id, ns, endpoint, p256dh, auth, user_agent, created_at)
+      VALUES (${id}, ${input.userId}, ${input.ns}, ${input.endpoint}, ${input.p256dh}, ${input.auth}, ${input.userAgent ?? null}, ${now})
+      ON CONFLICT (endpoint) DO UPDATE
+      SET user_id = EXCLUDED.user_id, ns = EXCLUDED.ns, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+          user_agent = EXCLUDED.user_agent, failures = 0, expired_at = NULL
+      RETURNING id, ns, endpoint
+    `;
+    return rows[0];
+  }
+
+  async listPushSubscriptions(userId: string) {
+    return this.deps.sql`
+      SELECT id, ns, endpoint, user_agent, created_at, last_success_at
+      FROM realtime.push_subscriptions
+      WHERE user_id = ${userId} AND expired_at IS NULL
+      ORDER BY created_at DESC
+    `;
+  }
+
+  async deletePushSubscription(userId: string, endpoint: string): Promise<boolean> {
+    const rows = await this.deps.sql<{ id: string }[]>`
+      DELETE FROM realtime.push_subscriptions WHERE user_id = ${userId} AND endpoint = ${endpoint} RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  async listDeployments(limit = 20) {
+    return this.deps.sql`
+      SELECT id, version, git_sha, environment, status, migrations_applied, smoke_result, triggered_by, started_at, finished_at
+      FROM ops.deployments
+      ORDER BY started_at DESC
+      LIMIT ${Math.max(1, Math.min(100, limit))}
+    `;
+  }
 }

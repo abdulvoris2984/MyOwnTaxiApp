@@ -4,7 +4,7 @@
 векторные карты, геокодинг, маршрутизация, реалтайм, диспетчеризация, гонки данных, деньги.
 Бюджет — 0 ₽: только open source. Полный план — [docs/master-plan.md](docs/master-plan.md).
 
-**Статус:** Фаза 14 готова — наблюдаемость, безопасность, антифрод и приватность: сквозной W3C `traceparent` + `x-trace-id`, Prometheus `/metrics` с RED-метриками и защитой кардинальности (`infra/observability/` Prometheus + SLO alerts + Grafana dashboard), строгие заголовки безопасности и MapLibre CSP, append-only журнал `ops.admin_audit` (триггер БД), движок антифрода `risk.*` с очередью разбора и графовым поиском связанных аккаунтов `WITH RECURSIVE`, экспорт данных и 7-дневное удаление аккаунта (`privacy.*`), автоматическая матрица авторизации и ранбуки (`docs/runbooks.md`, `docs/privacy/pii-inventory.md`). Дальше — финальная Фаза 15 (PWA, деплой и масштабирование).
+**Статус:** ✅ **Все 16 фаз (0–15) завершены!** Полный полностековый агрегатор такси (Ташкент, `UZS` в тийинах): векторные карты + Photon + OSRM, аутентификация OTP/Ed25519/RBAC, Socket.IO реалтайм + трекинг GPS/Калман, заказы с `Idempotency-Key` и Transactional Outbox, диспетчеризация v1/v2 (Lua CAS + Венгерский алгоритм $O(n^2 m)$ + отдельный `dispatch-worker`), живая поездка (PIN, reroute, чат, шеринг), неизменяемый двойной `ledger` (`SUM = 0`) + Mock PSP HMAC, динамический Surge (HyperLogLog + EWMA + гистерезис), детерминированная DES-симуляция + `SimClock` + открытая модель нагрузки, Prometheus `/metrics` + W3C `traceparent` + CSP + антифрод `WITH RECURSIVE` + приватность, устанавливаемая PWA (Service Worker, Wake Lock, Web Push, code-splitting) и production Docker/Caddy/CI инфраструктура.
 
 **Город:** Ташкент (код зоны `tas`, `Asia/Tashkent`, валюта `UZS`) — см. [ADR 0008](docs/adr/0008-city-tashkent.md). Примеры в мастер-плане написаны на московских координатах — подставляй ташкентские.
 
@@ -98,6 +98,10 @@ docs/             план, ADR 0001–0024, реестры ключей Redis �
 ## Документация
 
 - [Мастер-план](docs/master-plan.md) — все 16 фаз
-- [Архитектурные решения (ADR)](docs/adr/)
+- [Архитектурные решения (ADR 0001–0072)](docs/adr/)
+- [Операционные ранбуки](docs/runbooks.md)
+- [Инвентаризация PII](docs/privacy/pii-inventory.md)
+- [Масштабирование ×10 и ×100](docs/scaling.md)
+- [Ретроспектива проекта](docs/retrospective.md)
 - [Ключи Redis](docs/redis-keys.md)
 - [Коды ошибок API](docs/error-codes.md)

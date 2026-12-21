@@ -69,6 +69,66 @@ export function registerSecurityRoutes(app: App, deps: AppDeps, security: Securi
     },
   );
 
+  // --- Фаза 15: Web Push подписки PWA и журнал деплоев ---
+  app.post(
+    "/api/v1/me/push-subscriptions",
+    {
+      preHandler: [requireUser],
+      schema: {
+        tags: ["pwa", "realtime"],
+        summary: "Сохранить Web Push подписку устройства",
+        body: z.object({
+          ns: z.enum(["passenger", "driver"]),
+          endpoint: z.string().url().max(1024),
+          keys: z.object({ p256dh: z.string().min(8).max(512), auth: z.string().min(8).max(256) }),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const user = getAuthUser(req);
+      const sub = await security.upsertPushSubscription({
+        userId: user.id,
+        ns: req.body.ns,
+        endpoint: req.body.endpoint,
+        p256dh: req.body.keys.p256dh,
+        auth: req.body.keys.auth,
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 200) : null,
+      });
+      return reply.code(201).send(sub);
+    },
+  );
+
+  app.get(
+    "/api/v1/me/push-subscriptions",
+    {
+      preHandler: [requireUser],
+      schema: { tags: ["pwa", "realtime"], summary: "Активные Web Push подписки пользователя" },
+    },
+    async (req) => ({ items: await security.listPushSubscriptions(getAuthUser(req).id) }),
+  );
+
+  app.delete(
+    "/api/v1/me/push-subscriptions",
+    {
+      preHandler: [requireUser],
+      schema: {
+        tags: ["pwa", "realtime"],
+        summary: "Удалить Web Push подписку по endpoint",
+        body: z.object({ endpoint: z.string().url().max(1024) }),
+      },
+    },
+    async (req) => ({ deleted: await security.deletePushSubscription(getAuthUser(req).id, req.body.endpoint) }),
+  );
+
+  app.get(
+    "/api/v1/admin/deployments",
+    {
+      preHandler: [requireUser, requireAdmin],
+      schema: { tags: ["admin", "ops"], summary: "Журнал деплоев и откатов (ops.deployments)" },
+    },
+    async () => ({ items: await security.listDeployments() }),
+  );
+
   // --- Админка: аудит и антифрод ---
   app.get(
     "/api/v1/admin/security/audit",

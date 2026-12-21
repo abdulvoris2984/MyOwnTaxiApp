@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { hostRole } from "../lib/hosts";
+import { useWakeLock } from "../lib/pwa";
 import { RealtimeProvider } from "../realtime/RealtimeProvider";
 import { AccountMenu } from "./AccountMenu";
 import { NotificationBell } from "./NotificationBell";
+import { PwaBanner } from "./PwaBanner";
 import { RealtimeOfflineBanner, RealtimeStatusPill } from "./RealtimeStatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -32,6 +34,7 @@ export function RoleLayout({
 }) {
   const meta = ROLES[role];
   const onRoleHost = hostRole() !== null;
+  useWakeLock(role === "driver");
   return (
     <RealtimeProvider screen={role}>
       <div className={fullBleed ? "screen screen--full" : "screen"}>
@@ -50,6 +53,7 @@ export function RoleLayout({
             <AccountMenu />
           </nav>
         </header>
+        <PwaBanner />
         <RealtimeOfflineBanner />
         {fullBleed ? <main className="screen__body">{children}</main> : <main className="page">{children}</main>}
       </div>

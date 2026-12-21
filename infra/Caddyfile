@@ -1,0 +1,28 @@
+# Caddyfile для production (Фаза 15): автоматический HTTPS, ролевые поддомены и active health checks
+
+{$APP_DOMAIN:localhost} {
+  encode zstd gzip
+
+  handle /api/* {
+    reverse_proxy api-1:3000 api-2:3000 {
+      lb_policy round_robin
+      health_uri /health/ready
+      health_interval 10s
+      health_timeout 3s
+    }
+  }
+
+  handle /socket.io/* {
+    reverse_proxy api-1:3000 api-2:3000 {
+      lb_policy ip_hash
+    }
+  }
+
+  handle /health/* {
+    reverse_proxy api-1:3000 api-2:3000
+  }
+
+  handle {
+    reverse_proxy web:80
+  }
+}

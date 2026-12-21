@@ -171,6 +171,32 @@ export async function buildApp(deps: AppDeps) {
     }
   });
 
+  // Фаза 15: проверка минимальной версии PWA-клиента (426 Upgrade Required при устаревшем X-App-Version)
+  const MIN_CLIENT_SEMVER = [1, 0, 0] as const;
+  app.addHook("onRequest", async (req, reply) => {
+    const rawVer = req.headers["x-app-version"];
+    if (typeof rawVer !== "string" || !rawVer.trim()) return;
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(rawVer.trim());
+    if (!m) return;
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    const patch = Number(m[3]);
+    const tooOld =
+      major < MIN_CLIENT_SEMVER[0] ||
+      (major === MIN_CLIENT_SEMVER[0] && minor < MIN_CLIENT_SEMVER[1]) ||
+      (major === MIN_CLIENT_SEMVER[0] && minor === MIN_CLIENT_SEMVER[1] && patch < MIN_CLIENT_SEMVER[2]);
+    if (tooOld) {
+      return reply.code(426).send({
+        error: {
+          code: "UPGRADE_REQUIRED",
+          message: "Версия приложения устарела — обновите страницу для загрузки новой версии",
+          details: { minSupported: MIN_CLIENT_SEMVER.join("."), received: rawVer.trim() },
+        },
+        requestId: req.id,
+      });
+    }
+  });
+
   // Фаза 14: заголовки безопасности (CSP с поддержкой MapLibre worker blob:, HSTS в prod, Referrer-Policy, Permissions-Policy)
   await app.register(helmet, {
     referrerPolicy: { policy: "no-referrer" },

@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toasts } from "./components/Toasts";
+import { registerServiceWorker } from "./lib/pwa";
 import { useAppStore } from "./stores/app";
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -14,6 +15,7 @@ import "./styles/auth.css";
 
 // Тему ставим до первого рендера, чтобы не мигал светлый экран
 document.documentElement.dataset.theme = useAppStore.getState().theme;
+registerServiceWorker();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2_000, refetchOnWindowFocus: true } },

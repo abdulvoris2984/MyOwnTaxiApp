@@ -1,0 +1,32 @@
+{
+  "name": "YandexClone Taxi — Ташкент",
+  "short_name": "Taxi Tas",
+  "description": "Полностековый агрегатор такси: карты, маршруты, реалтайм, диспетчеризация и поездки",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#f5c400",
+  "background_color": "#111318",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Заказать такси",
+      "short_name": "Пассажир",
+      "url": "/passenger"
+    },
+    {
+      "name": "Выйти на линию",
+      "short_name": "Водитель",
+      "url": "/driver"
+    }
+  ]
+}
